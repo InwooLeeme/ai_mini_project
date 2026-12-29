@@ -14,7 +14,7 @@ import httpx
 from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 
-from .llm_http import post_with_retry
+from .llm_http import post_with_retry, shared_client
 
 
 @dataclass(frozen=True)
@@ -249,11 +249,10 @@ class OpenAIModels:
                    "dimensions": len(output[0]) if output else 0})
     async def embed(self, texts):
         headers = self._headers()
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await post_with_retry(client, self.url + "/embeddings", headers=headers, json={
-                "model": self.embedding_model, "input": texts})
-            response.raise_for_status()
-            body = response.json()
+        response = await post_with_retry(shared_client(), self.url + "/embeddings", headers=headers, json={
+            "model": self.embedding_model, "input": texts})
+        response.raise_for_status()
+        body = response.json()
         if run := get_current_run_tree():
             run.add_metadata({"embedding_model": self.embedding_model,
                               "embedding_input_tokens": (body.get("usage") or {}).get("prompt_tokens")})
@@ -266,16 +265,15 @@ class OpenAIModels:
     async def select(self, query, observations, documents):
         """Ollama와 같은 프롬프트·스키마를 strict 구조화 출력으로 강제한다."""
         headers = self._headers()
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await post_with_retry(client, self.url + "/chat/completions", headers=headers, json={
-                "model": self.selection_model, "temperature": 0, "seed": 42, "max_tokens": 128,
-                "response_format": {"type": "json_schema", "json_schema": {
-                    "name": "evidence_selection", "strict": True,
-                    "schema": selection_schema(documents)}},
-                "messages": [{"role": "system", "content": SELECTOR_SYSTEM},
-                             {"role": "user", "content": selection_payload(query, observations, documents)}]})
-            response.raise_for_status()
-            body = response.json()
+        response = await post_with_retry(shared_client(), self.url + "/chat/completions", headers=headers, json={
+            "model": self.selection_model, "temperature": 0, "seed": 42, "max_tokens": 128,
+            "response_format": {"type": "json_schema", "json_schema": {
+                "name": "evidence_selection", "strict": True,
+                "schema": selection_schema(documents)}},
+            "messages": [{"role": "system", "content": SELECTOR_SYSTEM},
+                         {"role": "user", "content": selection_payload(query, observations, documents)}]})
+        response.raise_for_status()
+        body = response.json()
         raw = body.get("usage") or {}
         choice = body["choices"][0]
         usage = {"selector_model": self.selection_model,

@@ -8,10 +8,11 @@
 - Wave 14 : SUPERVISOR_VERSION(v1/v2) 환경변수로 legacy/신형 파이프라인 즉시 전환
 - LangSmith: 요청당 chat_request 루트 run 아래로 노드·LLM·MCP 호출이 계층 기록됨
 """
+import asyncio
 import json
 import logging
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 
 from dotenv import load_dotenv
 
@@ -151,6 +152,30 @@ async def threads(request: Request):
     return {"threads": request.app.state.deps.session_store.threads("t-web-")}
 
 
+async def _run_detached(source):
+    """source를 별도 태스크에서 실행하고, 소비자가 멈추면 그 태스크를 취소한다.
+
+    접속이 끊기면 Starlette가 거는 취소는 정리 중의 await까지 반복해서 끊는다. 그래프를 같은
+    태스크에서 돌리면 LangGraph가 노드를 취소하지 못해 모델 호출이 끝까지 남는다.
+    """
+    queue, end = asyncio.Queue(), object()
+
+    async def pump():
+        try:
+            async for item in source:
+                queue.put_nowait(item)
+        finally:
+            queue.put_nowait(end)
+
+    task = asyncio.create_task(pump())
+    try:
+        while (item := await queue.get()) is not end:
+            yield item
+        await task  # 실행 중 발생한 예외를 호출자에게 전달한다.
+    finally:
+        task.cancel()
+
+
 @router.get("/chat/stream", dependencies=[Depends(reject_cross_site)])
 async def chat_stream(request: Request, message: str, thread_id: str = "default"):
     """Wave 3 — 그래프의 노드별 진행 상황을 SSE로 스트리밍.
@@ -160,6 +185,13 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
     """
     app = request.app
     deps = app.state.deps
+    saved = False
+
+    def save(reply: str) -> None:
+        nonlocal saved
+        saved = True
+        deps.session_store.append(thread_id, "user", message)
+        deps.session_store.append(thread_id, "assistant", reply)
 
     async def gen():
         history = deps.session_store.load(thread_id)
@@ -175,36 +207,43 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
             # stream_mode를 리스트로 주면 (mode, payload) 튜플이 나온다 — "updates"는
             # 노드가 끝날 때마다의 상태 델타, "custom"은 write_node/chat_answer_node가
             # get_stream_writer()로 실행 중에 즉시 흘려보내는 토큰(AnswerToken) 이벤트다.
-            async for mode, payload in app.state.graph.astream(
+            # 중단 시 실행 중인 모델 호출까지 바로 취소되도록 스트림을 명시적으로 닫는다.
+            async with aclosing(_run_detached(app.state.graph.astream(
                     {"query": message, "thread_id": thread_id, "history": history,
-                     "events": [], "cost_usd": 0.0}, stream_mode=["updates", "custom"]):
-                if mode == "custom":
-                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                    continue
-                for node_name, delta in payload.items():
-                    # 확인 대기가 없는 준비 노드는 상태를 바꾸지 않아 None 업데이트가 온다.
-                    if not delta:
+                     "events": [], "cost_usd": 0.0}, stream_mode=["updates", "custom"]))) as updates:
+                async for mode, payload in updates:
+                    if mode == "custom":
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                         continue
-                    for ev in (delta.get("events") or [])[seen:]:
-                        ev = {**ev, "node": node_name}
-                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-                    if delta.get("events"):
-                        seen = len(delta["events"])
-                    if delta.get("validation_status"):
-                        validation_status = delta["validation_status"]
-                    if delta.get("final"):
-                        final = delta["final"]
+                    for node_name, delta in payload.items():
+                        # 확인 대기가 없는 준비 노드는 상태를 바꾸지 않아 None 업데이트가 온다.
+                        if not delta:
+                            continue
+                        for ev in (delta.get("events") or [])[seen:]:
+                            ev = {**ev, "node": node_name}
+                            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                        if delta.get("events"):
+                            seen = len(delta["events"])
+                        if delta.get("validation_status"):
+                            validation_status = delta["validation_status"]
+                        if delta.get("final"):
+                            final = delta["final"]
             answer = {'type': 'FinalAnswer', 'reply': final}
             if validation_status is not None:
                 answer['validation_status'] = validation_status
+            save(final)  # 답변을 받자마자 화면을 닫아도 이력에 남도록 먼저 저장한다.
             yield f"data: {json.dumps(answer, ensure_ascii=False)}\n\n"
-            deps.session_store.append(thread_id, "user", message)
-            deps.session_store.append(thread_id, "assistant", final)
 
     async def guarded():
         try:
-            async for frame in gen():
-                yield frame
+            async with aclosing(gen()) as frames:
+                async for frame in frames:
+                    yield frame
+        except (asyncio.CancelledError, GeneratorExit):
+            # 사용자가 중단하거나 화면을 닫았다. 다시 열었을 때 질문이 사라져 보이지 않게 남긴다.
+            if not saved and deps.version == "v2":
+                save("답변 생성을 중단했습니다.")
+            raise
         except Exception as error:
             _, reply = _record_failure(app, message, thread_id, error)
             yield f"data: {json.dumps({'type': 'Error', 'message': reply}, ensure_ascii=False)}\n\n"
