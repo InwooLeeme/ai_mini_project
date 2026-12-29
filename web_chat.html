@@ -24,10 +24,11 @@
     --gutter: max(16px, calc((100% - var(--col)) / 2));
   }
   * { box-sizing: border-box; }
+  [v-cloak] { display: none !important; }   /* Vue가 뜨기 전에 템플릿 원문이 보이지 않게 한다 */
   html, body { height: 100%; }
   body {
-    margin: 0; height: 100vh; display: flex; flex-direction: column;
-    font-family: -apple-system, "Apple SD Gothic Neo", sans-serif;
+    margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+    font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
     background: var(--bg); color: var(--text);
     overflow: hidden;   /* #log만 스크롤되게, 바디 자체는 늘어나지 않게 고정 */
   }
@@ -50,6 +51,8 @@
   .backend-status.test { color: var(--warn); background: rgba(240, 163, 94, 0.12); }
   .backend-status.offline { color: var(--bad); background: rgba(244, 112, 103, 0.12); }
   .new-chat { font-weight: 500; }
+  .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .backend-status { white-space: nowrap; }
   .sidebar {
     width: 260px; flex-shrink: 0; overflow-y: auto;
     display: flex; flex-direction: column; gap: 2px; padding: 12px 8px;
@@ -61,6 +64,9 @@
     flex-shrink: 0; border: none; border-radius: 10px; text-align: left;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  .sidebar .thread { display: flex; align-items: baseline; gap: 8px; }
+  .thread-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .thread time { flex-shrink: 0; font-size: 11px; color: var(--muted); }
   .sidebar button.current { background: var(--surface); }
   .sidebar .empty { margin: 4px 14px; font-size: 13px; color: var(--muted); }
   .threads-toggle, .scrim { display: none; }
@@ -72,7 +78,9 @@
     }
     .sidebar.open { transform: none; }
     .scrim { display: block; position: fixed; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.5); }
-    .threads-toggle { display: inline-block; }
+    .threads-toggle { display: inline-block; flex-shrink: 0; }
+    .backend-models { display: none; }
+    #log .row.agent .bubble { max-width: 100%; }
   }
   @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
   #log {
@@ -87,7 +95,7 @@
   #log::-webkit-scrollbar-thumb { background: var(--border); border-radius: 6px; }
   #log::-webkit-scrollbar-thumb:hover { background: var(--surface-hover); }
   button {
-    padding: 7px 14px; border-radius: 999px; border: 1px solid var(--border);
+    font-family: inherit; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--border);
     background: transparent; color: var(--text); font-size: 13px; cursor: pointer;
   }
   button:hover:not(:disabled) { background: var(--surface); }
@@ -167,15 +175,21 @@
     display: flex; flex-direction: column; gap: 4px;
     margin: 8px 0 0 5px; padding-left: 14px; border-left: 1px solid var(--border);
   }
-  .steps .step::before { content: "⏳ "; }
-  .steps .step.done::before { content: "✓ "; color: var(--ok); }
+  .steps .step::before { content: "✓ "; color: var(--ok); }
+  .steps .step.active { color: var(--text); animation: pulse 1.4s ease-in-out infinite; }
+  .steps .step.active::before { content: "● "; color: var(--link); }
   /* 첫 진행 단계나 답변 토큰이 오기 전까지 요청이 처리 중임을 보여준다. */
   .thinking { flex-shrink: 0; font-size: 13px; color: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.4; } }
   @media (prefers-reduced-motion: reduce) {
-    .thinking, .validation-label.revising, .md.streaming > :last-child::after { animation: none; }
+    .thinking, .steps .step.active, .validation-label.revising, .md.streaming > :last-child::after { animation: none; }
   }
-  form { padding: 0 var(--gutter) 12px; }
+  form { position: relative; padding: 0 var(--gutter) 12px; }
+  .to-bottom {
+    position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+    background: var(--surface); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+  .to-bottom:hover:not(:disabled) { background: var(--surface-hover); }
   .composer {
     display: flex; align-items: flex-end; gap: 8px;
     padding: 8px 8px 8px 18px; border-radius: 26px;
@@ -219,25 +233,28 @@
     background: rgba(244, 112, 103, 0.08); border: 1px solid rgba(244, 112, 103, 0.35); color: #f4b0aa;
   }
   .row.error button { display: block; margin-top: 10px; }
+  .row.stopped .bubble { background: var(--agent-bubble); border-color: var(--border); color: var(--muted); }
 </style>
 </head>
 <body>
-<div id="app">
+<div id="app" v-cloak>
   <nav class="sidebar" :class="{ open: threadsOpen }" aria-label="지난 대화">
     <button type="button" class="new-chat" :disabled="sending" @click="newChat">＋ 새 대화</button>
     <div class="sidebar-title">지난 대화</div>
     <p v-if="threads === null" class="empty">목록을 불러오지 못했습니다.</p>
     <p v-else-if="!threads.length" class="empty">지난 대화가 없습니다.</p>
     <button v-for="t in threads || []" :key="t.thread_id" type="button" :disabled="sending"
-            :class="{ current: isCurrent(t.thread_id) }" :title="t.title" @click="openThread(t.thread_id)">{{ t.title || '(질문 없음)' }}</button>
+            class="thread" :class="{ current: isCurrent(t.thread_id) }" :title="t.title" @click="openThread(t.thread_id)">
+      <span class="thread-title">{{ t.title || '(질문 없음)' }}</span><time :datetime="t.updated">{{ threadTime(t.updated) }}</time>
+    </button>
   </nav>
   <div v-if="threadsOpen" class="scrim" @click="threadsOpen = false"></div>
   <div class="main">
-  <header>운영 인시던트 대응 에이전트
-    <span class="backend-status" :class="backend.state" role="status">{{ backend.text }}</span>
+  <header><span class="title">운영 인시던트 대응 에이전트</span>
+    <span class="backend-status" :class="backend.state" role="status">{{ backend.text }}<span v-if="backend.models" class="backend-models"> · {{ backend.models }}</span></span>
     <button type="button" class="threads-toggle" :aria-expanded="threadsOpen" @click="threadsOpen = !threadsOpen">지난 대화</button>
   </header>
-  <div id="log" ref="logEl">
+  <div id="log" ref="logEl" @scroll.passive="onScroll">
     <div v-if="!log.length" class="welcome">
       <h2>무엇이 문제인가요?</h2>
       <p>장애 증상을 적으면 모니터링 지표와 대응 매뉴얼을 확인해 원인과 조치를 안내합니다.</p>
@@ -258,16 +275,16 @@
       </div>
 
       <details v-else-if="item.kind === 'steps' && item.steps.length" class="steps" :open="!item.finished">
-        <summary>{{ item.finished ? `진행 단계 ${item.steps.length}개` : '진행 중' }}</summary>
+        <summary>{{ item.finished ? `진행 단계 ${item.steps.length}개` : '진행 중' }} · {{ elapsed(item) }}</summary>
         <div class="step-list">
-          <div v-for="(step, i) in item.steps" :key="i" class="step"
-               :class="{ done: item.finished || i < item.steps.length - 1 }">{{ step }}</div>
+          <div v-for="(step, i) in item.steps" :key="i" class="step">{{ step }}</div>
+          <div v-if="!item.finished && item.active" class="step active" role="status">{{ item.active }}</div>
         </div>
       </details>
-      <div v-else-if="item.kind === 'steps' && !item.finished && !item.answering" class="thinking" role="status">생각 중…</div>
+      <div v-else-if="item.kind === 'steps' && !item.finished && !item.answering" class="thinking"><span role="status">{{ item.active }}</span> · {{ elapsed(item) }}</div>
 
       <div v-else-if="item.kind === 'agent'" class="row agent">
-        <div class="bubble"><div v-if="item.streaming && item.validationLabel" class="validation-label" :class="item.validationStatus" role="status">{{ item.validationLabel }}</div><div class="md" :class="{ streaming: item.streaming }" v-html="renderMarkdown(item.text)" @click="copyCodeBlock"></div>
+        <div class="bubble"><div v-if="item.streaming && item.validationLabel" class="validation-label" :class="item.validationStatus" role="status">{{ item.validationLabel }}</div><markdown-view class="md" :class="{ streaming: item.streaming }" :text="item.text" @click="copyCodeBlock"></markdown-view>
           <div v-if="item.choices?.length" class="target-choices" aria-label="진단 대상 시스템 선택">
             <button v-for="target in item.choices" :key="target" type="button"
                     :disabled="sending" @click="chooseTarget(target)">{{ target }}</button>
@@ -291,9 +308,16 @@
           <button type="button" :disabled="sending" @click="retry(item.retryText)">다시 시도</button>
         </div>
       </div>
+
+      <div v-else-if="item.kind === 'stopped'" class="row error stopped" role="status">
+        <div class="bubble">답변 생성을 중단했습니다.
+          <button type="button" :disabled="sending" @click="retry(item.retryText)">다시 시도</button>
+        </div>
+      </div>
     </template>
   </div>
   <form @submit.prevent="onSubmit">
+    <button v-if="!following" type="button" class="to-bottom" @click="scrollToBottom(true)">↓ 맨 아래로</button>
     <div class="composer">
       <textarea
         ref="inputEl"
@@ -303,8 +327,10 @@
         placeholder="장애 증상을 적어 주세요"
         @keydown.enter="onEnter"
       ></textarea>
-      <button class="send" type="submit" :disabled="sending || !input.trim()"
-              :aria-label="sending ? '답변 받는 중' : '보내기'">
+      <button v-if="sending" key="stop" class="send" type="button" aria-label="답변 중단" title="답변 중단" @click="stop">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><rect width="14" height="14" rx="2" /></svg>
+      </button>
+      <button v-else key="send" class="send" type="submit" :disabled="!input.trim()" aria-label="보내기">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 19V5M5 12l7-7 7 7" />
@@ -320,12 +346,26 @@
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
 <script>
+if (!window.Vue || !window.marked || !window.DOMPurify) {
+  document.body.textContent = '화면 구성 파일(vendor/)을 불러오지 못했습니다. 파일이 있는지 확인한 뒤 새로고침해 주세요.';
+}
 const { createApp, ref, reactive, nextTick, watch } = Vue;
 
 // 답변은 "<auth-service>의 ..."처럼 꺾쇠로 이름을 감싸는 경우가 있어, 원문 HTML로 해석하면
 // 모르는 태그로 취급돼 통째로 사라진다. 원문 HTML은 해석하지 않고 글자 그대로 보여준다.
 const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 marked.use({ breaks: true, renderer: { html: html => escapeHtml(html) } });
+
+// 마크다운 표준은 "**55%**이며"처럼 기호로 끝난 강조 뒤에 조사가 붙으면 굵게 처리하지 않고
+// 별표를 그대로 보여준다. 한글이 바로 이어지는 강조만 따로 인식한다.
+marked.use({ extensions: [{
+  name: 'strongBeforeHangul', level: 'inline',
+  start: src => src.indexOf('**'),
+  tokenizer(src) {
+    const m = /^\*\*(?=[^\s*])([^*\n]*[^\s*])\*\*(?=[가-힣])/.exec(src);
+    if (m) return { type: 'strong', raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) };
+  },
+}] });
 
 // LLM 답변은 신뢰할 수 없는 입력이므로 마크다운 변환 결과를 반드시 정화한 뒤 v-html에 넣는다.
 // 코드 블록마다 복사 버튼을 단다. 정화가 끝난 뒤 고정 문자열만 덧붙이므로 답변 내용이 끼어들 수 없다.
@@ -334,6 +374,14 @@ function renderMarkdown(text) {
     .replace(/<pre>/g, '<div class="code-block"><button type="button" class="copy code-copy">복사</button><pre>')
     .replace(/<\/pre>/g, '</pre></div>');
 }
+
+// 글자를 입력하거나 토큰이 올 때마다 화면 전체가 다시 그려진다. 답변을 별도 컴포넌트로 나눠
+// 내용이 바뀐 답변만 마크다운을 다시 변환하게 한다.
+const MarkdownView = {
+  props: { text: String },
+  setup: props => ({ html: Vue.computed(() => renderMarkdown(props.text)) }),
+  template: '<div v-html="html"></div>',
+};
 
 const BACKEND_NAMES = { openai: 'OpenAI', ollama: 'Ollama(로컬)' };
 
@@ -366,7 +414,28 @@ const STEP_LABELS = {
 const FINAL_LABELS = { limited: '제한된 답변 · 원인과 조치 미확정', passed: '검증 완료' };
 const targetChoices = c => [...new Set([...(c.suggestions || []), ...c.choices])];
 
+// 서버 이벤트는 단계가 끝난 뒤에 오므로, 그 이벤트 다음에 실행 중인 일을 따로 보여준다.
+const NEXT_ACTIVITY = {
+  RouteDecided: e => e.route === 'chat' ? '답변 작성 중' : '조사 계획 세우는 중',
+  PlanCreated: () => '모니터링 지표 확인 중',
+  TaskCompleted: e => e.source === 'monitoring' ? '관련 런북 찾는 중' : '답변 작성 중',
+  RunbookRetrieved: () => '답변 작성 중',
+  RunbookSearchFailed: () => '답변 작성 중',
+  DraftWritten: () => '답변을 근거와 대조하는 중',
+  Validation: e => e.status === 'passed' || e.status === 'limited' ? '마무리하는 중' : '답변 보완 중',
+};
+
+// 오늘 대화는 시각, 그 전 대화는 날짜로 보여준다.
+function threadTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
+
 createApp({
+  components: { MarkdownView },
   setup() {
     const backend = ref({ state: '', text: '서버 확인 중' });
     const log = ref([]);
@@ -392,7 +461,8 @@ createApp({
     fetch('/health').then(r => r.json()).then(h => {
       backend.value = h.llm_backend === 'fake'
         ? { state: 'test', text: '테스트 모드 · 가짜 응답' }
-        : { state: 'real', text: `${BACKEND_NAMES[h.llm_backend] ?? h.llm_backend} · ${modelName(h.fast_llm)} / ${modelName(h.quality_llm)}` };
+        : { state: 'real', text: BACKEND_NAMES[h.llm_backend] ?? h.llm_backend,
+            models: `${modelName(h.fast_llm)} / ${modelName(h.quality_llm)}` };
     }).catch(() => {
       backend.value = { state: 'offline', text: '서버 연결 안 됨' };
     });
@@ -409,7 +479,7 @@ createApp({
         }));
         const last = log.value.at(-1);
         if (h.confirmation && last?.kind === 'agent') last.choices = targetChoices(h.confirmation);
-        scrollToBottom();
+        scrollToBottom(true);
       }).catch(() => {});
     }
     loadHistory();
@@ -431,6 +501,8 @@ createApp({
       log.value = [];
       input.value = '';
       threadsOpen.value = false;
+      following.value = true;
+      inputEl.value?.focus();
     }
 
     function openThread(id) {
@@ -456,10 +528,27 @@ createApp({
       onSubmit();
     }
 
-    async function scrollToBottom() {
-      await nextTick();
-      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
+    // 답변이 길어지는 동안 위쪽을 읽고 있으면 끌어내리지 않는다. 맨 아래에 있을 때만 따라간다.
+    const following = ref(true);
+    let lastTop = 0;
+    function onScroll() {
+      const el = logEl.value;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      // 내용이 늘어 생긴 간격이 아니라 사용자가 위로 올렸을 때만 따라가기를 멈춘다.
+      if (atBottom) following.value = true;
+      else if (el.scrollTop < lastTop) following.value = false;
+      lastTop = el.scrollTop;
     }
+    async function scrollToBottom(force = false) {
+      if (force) following.value = true;
+      await nextTick();
+      if (logEl.value && following.value) logEl.value.scrollTop = logEl.value.scrollHeight;
+    }
+
+    const now = ref(Date.now());
+    const elapsed = item => `${Math.max(0, Math.floor(((item.finishedAt ?? now.value) - item.startedAt) / 1000))}초`;
+    let stopCurrent = null;
+    const stop = () => stopCurrent?.();
 
     function onSubmit() {
       const text = input.value.trim();
@@ -470,9 +559,19 @@ createApp({
       log.value.push({ id: nextId++, kind: 'user', text });
       input.value = '';
       sending.value = true;
-      scrollToBottom();
+      scrollToBottom(true);
 
-      const stepsItem = reactive({ id: nextId++, kind: 'steps', steps: [] });
+      now.value = Date.now();
+      const stepsItem = reactive({ id: nextId++, kind: 'steps', steps: [], active: '질문 분석 중', startedAt: now.value });
+      const clock = setInterval(() => { now.value = Date.now(); }, 1000);
+      const finish = () => {
+        es.close();
+        clearInterval(clock);
+        stopCurrent = null;
+        sending.value = false;
+        stepsItem.finished = true;
+        stepsItem.finishedAt = Date.now();
+      };
       log.value.push(stepsItem);
       scrollToBottom();
 
@@ -496,11 +595,22 @@ createApp({
         pendingDelta = '';
       };
 
+      // 연결을 닫으면 서버도 진행 중인 모델 호출을 취소한다. 검증 전 초안은 남기지 않는다.
+      stopCurrent = () => {
+        finish();
+        dropPendingDelta();
+        if (streamItem) log.value = log.value.filter(item => item.id !== streamItem.id);
+        log.value.push({ id: nextId++, kind: 'stopped', retryText: text });
+        scrollToBottom();
+        inputEl.value?.focus();
+      };
+
       es.onmessage = (event) => {
-        if (event.data === '[DONE]') { es.close(); sending.value = false; stepsItem.finished = true; refreshThreads(); return; }
+        if (event.data === '[DONE]') { finish(); refreshThreads(); return; }
         let e;
         try { e = JSON.parse(event.data); } catch { return; }
 
+        if (NEXT_ACTIVITY[e.type]) stepsItem.active = NEXT_ACTIVITY[e.type](e);
         if (e.type === 'TargetConfirmationRequired') {
           choices = targetChoices(e);
         }
@@ -573,7 +683,7 @@ createApp({
       };
 
       es.onerror = () => {
-        es.close(); sending.value = false; stepsItem.finished = true;
+        finish();
         dropPendingDelta();
         if (streamItem) streamItem.streaming = false;
         log.value.push({ id: nextId++, kind: 'error', retryText: text });
@@ -627,7 +737,7 @@ createApp({
     }
 
     return { backend, log, input, sending, logEl, inputEl, onEnter, onSubmit, chooseTarget, copyText, copyCodeBlock, retry, ask, newChat,
-             threadsOpen, threads, isCurrent, openThread, renderMarkdown, EXAMPLES };
+             threadsOpen, threads, isCurrent, openThread, threadTime, elapsed, stop, following, onScroll, scrollToBottom, EXAMPLES };
   },
 }).mount('#app');
 </script>
