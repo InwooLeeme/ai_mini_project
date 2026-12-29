@@ -13,6 +13,7 @@ incident: resolve_targets(불명확하면 확인 요청으로 종료)
 import asyncio
 import logging
 import math
+from collections import Counter
 from functools import partial
 from typing import TypedDict
 
@@ -388,11 +389,16 @@ async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
                      "2) 구체적인 증상·오류 메시지·발생 시점을 확인하고 해당 대응 문서를 확보해 주세요. "
                      "3) 근거 확인 전에는 특정 원인이나 조치를 확정할 수 없습니다.")
         writer({"type": "AnswerToken", "attempt": attempt, "phase": "draft", "delta": draft})
-        return {"draft": draft, "last_prompt": None, "events": state["events"] + [
+        # 코드에 고정된 안내문은 검토할 주장이 없다. 모델이 잘못 반려하면 같은 문장을 다시 검토하게 된다.
+        return {"draft": draft, "last_prompt": None, "validation_status": "limited", "events": state["events"] + [
             {"type": "DraftWritten", "attempt": attempt, "length": len(draft)}]}
+    feedback = state.get("validation_feedback")
+    if feedback:
+        # 이전 초안 없이 반려 사유만 주면 처음부터 다시 써서 통과했던 내용까지 달라진다.
+        feedback += ("\n\n## 이전 초안 (지적된 부분만 고치고 나머지 내용은 유지)\n" + state["draft"])
     draft, usage = await deps.quality_llm.write(
         state["query"], state.get("collected", []),
-        attempt, state.get("validation_feedback"),
+        attempt, feedback,
         on_token=lambda piece: writer(
             {"type": "AnswerToken", "attempt": attempt, "phase": "draft", "delta": piece}))
     return {"draft": draft, "last_prompt": usage.get("prompt"),
@@ -409,7 +415,11 @@ async def validate_node(state: AgentState, deps: SupervisorDeps, *, validator=No
     result = await validator.validate(state["query"], state["draft"],
                                       state.get("collected", []), state.get("resolved_targets", []))
     passed = result.status == "passed"
-    limited = not passed and (attempts >= 3 or result.status == "unavailable")
+    issue_counts = Counter(issue.code for issue in result.issues)
+    # 같은 종류의 지적이 줄지 않으면 다시 써도 나아질 근거가 없으므로 비용을 더 쓰지 않는다.
+    previous = Counter(issue["code"] for issue in state.get("validation_result", {}).get("issues", []))
+    stalled = bool(previous) and issue_counts.keys() == previous.keys() and issue_counts >= previous
+    limited = not passed and (attempts >= 3 or stalled or result.status == "unavailable")
     status = "limited" if limited else result.status
     detail = {"status": status, "review_status": result.status,
               "issues": issue_records(result), "checks": list(result.checks),
@@ -447,6 +457,10 @@ def _after_replan_check(state: AgentState) -> str:
         return "write"  # RAG 경로는 분석까지 합류했으므로 다시 실행하지 않는다.
     last = state["events"][-1]
     return "analysis" if last.get("is_sufficient") else "research"
+
+
+def _after_write(state: AgentState) -> str:
+    return "finalize" if state.get("validation_status") == "limited" else "validate"
 
 
 def _after_validate(state: AgentState) -> str:
@@ -487,7 +501,8 @@ def build_graph(deps: SupervisorDeps):
     g.add_conditional_edges("replan_check", _after_replan_check,
                             {"analysis": "analysis", "research": "research", "write": "write"})
     g.add_edge("analysis", "write")
-    g.add_edge("write", "validate")
+    g.add_conditional_edges("write", _after_write,
+                            {"finalize": "finalize", "validate": "validate"})
     g.add_conditional_edges("validate", _after_validate,
                             {"finalize": "finalize", "write": "write"})
     g.add_edge("finalize", END)

@@ -217,8 +217,10 @@ def merge_selections(results):
     for selection, _ in supported:
         ids += [i for i in selection["document_ids"] if i not in ids]
     usage = {}
-    for key in dict.fromkeys(k for _, u in results for k in u):
-        values = [u.get(key) for _, u in results]
+    # 모델을 부르지 않은 시스템은 사용량이 비어 있다. 미측정이 아니라 0이므로 합계에서 뺀다.
+    usages = [u for _, u in results if u]
+    for key in dict.fromkeys(k for u in usages for k in u):
+        values = [u.get(key) for u in usages]
         numeric = [type(v) in (int, float) for v in values]
         if all(numeric):
             usage[key] = sum(values)
@@ -334,6 +336,16 @@ def build_models():
 
 # 선택 모델에 한 번에 넘기는 후보 수. 평가 질문의 정답이 후보에 남는 비율을 재서 정했다.
 LEXICAL_CANDIDATES = 10
+
+
+_PROCEDURE_REQUEST = re.compile(
+    r"절차|런북|매뉴얼|방법|어떻게|조치|대응|runbook|procedure|\bhow\b", re.IGNORECASE)
+
+
+def nothing_to_select(query, observations):
+    """관측이 모두 정상이고 절차를 요청하지 않았으면 선택 모델의 답은 항상 '근거 없음'이다."""
+    return (bool(observations) and not _PROCEDURE_REQUEST.search(query)
+            and all(o.get("status") == "healthy" and o.get("alerts") == [] for o in observations))
 
 
 class RunbookRetriever:
@@ -478,16 +490,26 @@ class RunbookRetriever:
         else:
             # 여러 시스템을 한 번에 판정하면 질문이 언급한 장애에 끌려 다른 시스템의
             # 관측 장애 문서를 버린다(C02). 시스템마다 자기 관측과 후보로만 판정한다.
+            async def select(group, group_ids):
+                if nothing_to_select(query, group):
+                    return {"answerable": False, "document_ids": [],
+                            "reason": SELECTION_REASONS["normal_observations"]}, {}
+                return await self.selector.select(query, group, [self.documents[i] for i in group_ids])
+
+            called = sum(not nothing_to_select(query, group) for _, group in search_groups)
             results = await asyncio.gather(*(
-                self.selector.select(query, group, [self.documents[i] for i in group_ids])
+                select(group, group_ids)
                 for (_, group), group_ids in zip(search_groups, group_candidates)))
             for summary, (group_selection, _) in zip(retrieval_groups, results):
                 summary["selected_document_ids"] = (
                     group_selection.get("document_ids")
                     if group_selection.get("answerable") is True else [])
             selection, usage = merge_selections(results)
-            usage = {**usage, "selection_method": "model", "selector_called": True,
-                     "selector_call_count": len(results)}
+            usage = {**usage, "selection_method": "model" if called else "normal_observations",
+                     "selector_called": called > 0, "selector_call_count": called}
+            if not called:
+                usage |= {"selector_input_tokens": 0, "selector_output_tokens": 0,
+                          "selector_reason_code": "normal_observations"}
         selected_at = time.perf_counter()
         if not isinstance(selection, dict) or not isinstance(selection.get("answerable"), bool):
             raise ValueError("근거 선택 결과에 명시적인 판단이 없습니다")

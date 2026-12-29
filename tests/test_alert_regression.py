@@ -137,7 +137,7 @@ def test_evaluation_does_not_pass_exhausted_or_unavailable_rewrites(status, expe
 
 
 @pytest.mark.parametrize('transport', ['http', 'sse'])
-@pytest.mark.parametrize('failure,attempts', [('invalid_review', 1), ('exhausted', 3)])
+@pytest.mark.parametrize('failure,attempts', [('invalid_review', 1), ('exhausted', 2)])
 def test_limited_final_response_and_history_preserve_original_alerts(transport, failure, attempts):
     """외부 수집·모델 응답만 고정하고 실제 그래프와 응답·저장 경로를 실행한다."""
     from fastapi.testclient import TestClient

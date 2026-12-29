@@ -302,7 +302,7 @@ def test_rejected_drafts_are_rewritten_with_specific_feedback_and_only_final_is_
     assert 'CPU 91%' not in response['reply']
 
 
-def test_three_rejections_finish_without_publishing_bad_advice():
+def test_repeated_rejection_finishes_without_publishing_bad_advice():
     from test_app_runtime import make_test_app
     from fastapi.testclient import TestClient
     app, _, _ = make_test_app()
@@ -313,7 +313,7 @@ def test_three_rejections_finish_without_publishing_bad_advice():
         response = client.post('/chat', json={'message': 'payments-service CPU 급증 진단'}).json()
         saved = app.state.deps.session_store.load('default')
     checks = [e for e in response['events'] if e['type'] == 'Validation']
-    assert len(checks) == 3 and checks[-1]['status'] == 'limited'
+    assert len(checks) == 2 and checks[-1]['status'] == 'limited'
     assert not any(c['verdict'] == '합격' for c in checks)
     assert 'CPU 34.0%' in response['reply']
     assert '즉시 프로세스를 재시작' not in response['reply']
