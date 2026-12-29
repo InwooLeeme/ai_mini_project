@@ -1,8 +1,9 @@
-"""세 백엔드 구현체가 fast·quality 역할 계약의 메서드 형태를 그대로 따르는지 검사한다."""
+"""백엔드 구현체들이 fast·quality 역할 계약의 메서드 형태를 그대로 따르는지 검사한다."""
 import inspect
 
 import pytest
 
+from agent.claude_llm import ClaudeFastLLM, ClaudeQualityLLM
 from agent.fake_llm import FastLLM, QualityLLM
 from agent.llm_roles import FastModel, QualityModel
 from agent.ollama_llm import OllamaFastLLM, OllamaQualityLLM
@@ -22,6 +23,7 @@ def positional_params(fn):
 
 @pytest.mark.parametrize("cls,protocol", [
     (FastLLM, FastModel), (OllamaFastLLM, FastModel), (OpenAIFastLLM, FastModel),
+    (ClaudeFastLLM, FastModel), (ClaudeQualityLLM, QualityModel),
     (QualityLLM, QualityModel), (OllamaQualityLLM, QualityModel),
     (OpenAIQualityLLM, QualityModel),
 ])

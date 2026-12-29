@@ -5,7 +5,7 @@ from weakref import WeakKeyDictionary
 
 import httpx
 
-RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_STATUSES = {429, 500, 502, 503, 504, 529}  # 529는 Claude API의 과부하 응답이다.
 MAX_DELAY_SECONDS = 10.0
 
 # 연결은 만든 이벤트 루프에서만 쓸 수 있으므로 루프마다 하나씩 둔다.

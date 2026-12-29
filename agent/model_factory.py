@@ -6,7 +6,8 @@ from .validation import AnswerValidator
 
 
 def build_llms():
-    """LLM_BACKEND=fake(기본, 결정론) | ollama(로컬 실모델) | openai(실제 OpenAI API)."""
+    """LLM_BACKEND=fake(기본, 결정론) | ollama(로컬 실모델) | openai(실제 OpenAI API) |
+    claude(실제 Claude API)."""
     backend = os.environ.get("LLM_BACKEND", "fake")
     if backend == "ollama":
         from agent.ollama_llm import OllamaFastLLM, OllamaQualityLLM
@@ -20,6 +21,13 @@ def build_llms():
         fast = OpenAIFastLLM(os.environ.get("OPENAI_FAST_MODEL", "gpt-4o-mini"),
                              usd_per_1k_tokens=0.00015)
         quality = OpenAIQualityLLM(os.environ.get("OPENAI_QUALITY_MODEL", "gpt-4o"),
+                                   usd_per_1k_tokens=0.005)
+        return backend, fast, quality
+    if backend == "claude":
+        from agent.claude_llm import ClaudeFastLLM, ClaudeQualityLLM
+        fast = ClaudeFastLLM(os.environ.get("CLAUDE_FAST_MODEL") or "claude-haiku-5-5",
+                             usd_per_1k_tokens=0.00015)
+        quality = ClaudeQualityLLM(os.environ.get("CLAUDE_QUALITY_MODEL") or "claude-sonnet-5-6",
                                    usd_per_1k_tokens=0.005)
         return backend, fast, quality
     fast = FastLLM("fast-model-stub", usd_per_1k_tokens=0.00015)
@@ -36,6 +44,10 @@ def build_answer_validator(backend: str, fallback_model) -> AnswerValidator:
     elif backend == "ollama":
         from .ollama_llm import OllamaLLM
         model = OllamaLLM(os.environ.get("OLLAMA_VALIDATOR_MODEL") or "qwen3:8b",
+                          usd_per_1k_tokens=0.005)
+    elif backend == "claude":
+        from .claude_llm import ClaudeLLM
+        model = ClaudeLLM(os.environ.get("CLAUDE_VALIDATOR_MODEL") or "claude-sonnet-5-6",
                           usd_per_1k_tokens=0.005)
     else:
         model = fallback_model
