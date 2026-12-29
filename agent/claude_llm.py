@@ -118,7 +118,8 @@ class ClaudeLLM:
                 response.raise_for_status()
                 content, usage = await self._read_stream(response, on_token)
             finally:
-                await response.aclose()  # 요청 취소 시에도 생성과 과금이 이어지지 않게 끊는다.
+                # 중단 뒤 받을 필요가 없는 연결을 정리한다. 끊어도 해당 요청의 비용은 청구될 수 있다.
+                await response.aclose()
         usage["prompt"] = rendered_prompt(system, user)
         return content, usage
 
