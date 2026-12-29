@@ -4,7 +4,7 @@ import json
 import pytest
 
 from agent.llm_roles import (
-    CHAT_SYSTEM, build_chat_prompt, is_incident, parse_plan, parse_route, rendered_prompt,
+    CHAT_SYSTEM, build_chat_prompt, is_incident, parse_route, rendered_prompt,
     token_usage,
 )
 
@@ -33,25 +33,6 @@ def test_parse_route_defaults_unknown_route_to_chat():
 @pytest.mark.parametrize("query,route", [("장애 진단", "incident"), ("안녕", "chat")])
 def test_parse_route_falls_back_to_keywords_on_broken_output(content, query, route):
     assert parse_route(content, query) == {"route": route, "needs_analysis": False}
-
-
-def test_parse_plan_limits_tasks_to_targets_in_query():
-    content = json.dumps({"needs_analysis": False, "tasks": [
-        {"agent": "research", "target": "log-service"},
-    ]})
-    plan = parse_plan(content, "cache-service 장애 진단")
-    assert [t["target"] for t in plan["tasks"]] == ["cache-service"]
-
-
-@pytest.mark.parametrize("content", ["not json", "[]"])
-def test_parse_plan_survives_broken_output(content):
-    plan = parse_plan(content, "payments-service 장애 진단")
-    assert [t["target"] for t in plan["tasks"]] == ["payments-service"]
-    assert plan["needs_analysis"] is False
-
-
-def test_parse_plan_creates_no_task_for_unconfirmed_target():
-    assert parse_plan("{}", "unknown-service 장애 진단")["tasks"] == []
 
 
 def test_build_chat_prompt_keeps_last_ten_messages():

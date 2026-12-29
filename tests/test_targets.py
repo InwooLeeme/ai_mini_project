@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent.targets import (
-    classify_followup, is_runbook_request, load_runbook_titles, normalize_plan, resolve_targets,
+    classify_followup, is_runbook_request, load_runbook_titles, research_tasks, resolve_targets,
 )
 
 
@@ -63,26 +63,12 @@ def test_classify_followup(query, kind, targets):
     assert (decision.kind, decision.targets) == (kind, targets)
 
 
-def test_normalize_plan_creates_one_research_task_per_confirmed_target():
-    raw = {"needs_analysis": True, "tasks": [
-        {"agent": "research", "target": "log-service"},
-        {"agent": "analysis"},
-    ]}
-    plan = normalize_plan(raw, ["payments-service", "payments-service", "cache-service"])
-    assert [(t["id"], t["agent"], t.get("target")) for t in plan["tasks"]] == [
-        ("task-0", "research", "payments-service"),
-        ("task-1", "research", "cache-service"),
-        ("task-analysis", "analysis", None),
+def test_research_tasks_creates_one_task_per_confirmed_target():
+    tasks = research_tasks(["payments-service", "payments-service", "cache-service"])
+    assert [(t["id"], t["agent"], t["target"], t["status"]) for t in tasks] == [
+        ("task-0", "research", "payments-service", "pending"),
+        ("task-1", "research", "cache-service", "pending"),
     ]
-    assert all(t["status"] == "pending" for t in plan["tasks"])
-    assert plan["needs_analysis"] is True
-
-
-@pytest.mark.parametrize("raw", [[], None, {"tasks": "broken"}, {"tasks": ["research"]}])
-def test_normalize_plan_ignores_malformed_model_output(raw):
-    plan = normalize_plan(raw, ("payments-service",))
-    assert [t["target"] for t in plan["tasks"]] == ["payments-service"]
-    assert plan["needs_analysis"] is False
 
 
 @pytest.mark.parametrize("query,expected", [

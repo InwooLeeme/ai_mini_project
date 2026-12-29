@@ -66,8 +66,8 @@ flowchart TB
 | `route` | 일반 대화와 장애 진단을 분류 |
 | `chat_answer` | 진단 파이프라인 없이 바로 답변 |
 | `resolve_targets` | 진단 대상 시스템을 확정. 불확실하면 조사하지 않고 선택지를 반환 |
-| `plan` | MCP Prompt로 진단 절차를 받아 할 일 목록 작성 |
-| `gate` | 불필요한 작업 제거 |
+| `plan` | 확정된 대상마다 조사 작업 생성. 모델과 MCP를 호출하지 않음 |
+| `gate` | 명시적 비교 요청일 때만 분석 작업 추가 |
 | `research` | 대상 시스템의 모니터링 수치·알림 수집 |
 | `replan_check` | 런북 RAG 검색과 비교 분석(`analysis`)을 동시에 실행 |
 | `write` | 수집한 근거로 답변 초안 작성 |
@@ -85,7 +85,7 @@ flowchart TB
 | **실행 환경 1회 조립** | `server.py`의 lifespan이 `agent/runtime.py`로 LLM·MCP 연결·세션·RAG 색인·Validator를 한 번만 만들고, 종료 시 정리합니다. |
 | **환경 변수로 교체** | `LLM_BACKEND`, `RAG_BACKEND`, `SUPERVISOR_VERSION`만 바꾸면 되고 그래프 코드는 바뀌지 않습니다. |
 | **대상 확인 후 조사** | 대상이 불확실하면 MCP·RAG·작성 모델을 호출하지 않습니다. 사용자가 고르면 원래 증상으로 진단을 재개합니다. |
-| **MCP 서버 탐색** | 어느 서버가 필요한 prompt·resource를 가졌는지 하드코딩하지 않고 `find_prompt()` · `find_resource_template()`로 먼저 찾습니다. |
+| **MCP 서버 탐색** | 어느 서버가 필요한 resource를 가졌는지 하드코딩하지 않고 `find_resource_template()`로 먼저 찾습니다. |
 | **근거 없으면 고르지 않음** | RAG는 시스템별 상위 3개 후보를 찾고, 선택 모델이 시스템마다 근거를 판정합니다. 근거가 없으면 런북을 임의로 붙이지 않습니다. |
 | **필요할 때만 분석** | `analysis`는 명시적 비교 요청과 서로 다른 두 시스템의 관측이 모두 있을 때만 모델을 호출합니다. |
 | **강제 합격 없음** | 검증을 끝내 통과하지 못하면 확인된 관측만 담은 제한된 답변을 반환합니다. |
@@ -119,8 +119,8 @@ sequenceDiagram
 
     U->>G: "payments-service CPU가 이상해요"
     G->>G: resolve_targets — 대상 확정
-    G->>M: plan — 진단 절차 Prompt
-    G->>G: gate — 불필요한 작업 제거
+    G->>G: plan — 대상별 조사 작업
+    G->>G: gate — 비교 분석 여부 결정
     G->>M: research — 모니터링 조회
     M-->>G: 수치 · 알림
     par replan_check

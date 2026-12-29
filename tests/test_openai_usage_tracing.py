@@ -38,8 +38,6 @@ def invoke(monkeypatch):
         async def parent():
             if method == "route":
                 return await fast.route("CPU 확인", langsmith_extra=extra)
-            if method == "plan":
-                return await fast.plan("CPU 확인", "확인 절차", langsmith_extra=extra)
             if method == "analyze":
                 return await fast.analyze([], langsmith_extra=extra)
             if method == "chat":
@@ -58,7 +56,7 @@ def invoke(monkeypatch):
     client.close()
 
 
-@pytest.mark.parametrize("method", ["route", "plan", "analyze", "chat", "write"])
+@pytest.mark.parametrize("method", ["route", "analyze", "chat", "write"])
 def test_all_model_calls_record_provider_usage_on_existing_llm_span(invoke, method):
     raw = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
            "prompt_tokens_details": {"cached_tokens": 40},
