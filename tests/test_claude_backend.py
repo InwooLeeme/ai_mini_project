@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
-from agent import runtime
+from agent import rag, runtime
 from agent.claude_llm import ClaudeFastLLM, ClaudeLLM, ClaudeQualityLLM, claude_schema
 from agent.session_store import SqliteSessionStore
 from agent.validation import REVIEW_SCHEMA
@@ -180,3 +180,40 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
     assert [e["delta"] for e in items if e["type"] == "AnswerToken"] == [draft[:10], draft[10:]]
     assert items[-1] == {"type": "FinalAnswer", "reply": draft, "validation_status": "passed"}
     assert len(requests) == 3
+
+
+def select_reply(document_id):
+    return lambda body: httpx.Response(200, json=message(json.dumps(
+        {"answerable": True, "document_ids": [document_id], "reason_code": "supported"})))
+
+
+@pytest.mark.parametrize("extra,expected_candidates", [(0, 2), (300, rag.LEXICAL_CANDIDATES)])
+def test_claude_selects_from_a_bounded_candidate_list(monkeypatch, respond, extra, expected_candidates):
+    monkeypatch.setenv("LLM_BACKEND", "claude")
+    monkeypatch.delenv("RAG_BACKEND", raising=False)
+    models = rag.build_models()
+    texts = {"disk": "# Runbook: 디스크 용량 부족 대응 절차\n1. 로그를 정리한다.",
+             "cert": "# Runbook: 인증서 만료 대응 절차\n1. 갱신한다.",
+             **{f"n{i}": f"# Runbook: 정산 {i} 대응 절차\n1. 로그를 확인한다." for i in range(extra)}}
+    requests = respond(select_reply("disk"))
+
+    async def exercise():
+        retriever = await rag.RunbookRetriever.create(
+            [rag.Document(name, f"runbook://{name}", text) for name, text in texts.items()], None, models)
+        assert requests == []  # 색인에는 모델을 호출하지 않는다.
+        return await retriever.search("log-service 상태 확인", [
+            {"system_name": "log-service", "status": "degraded", "alerts": ["disk usage 95%"]}])
+    result = asyncio.run(exercise())
+    assert [d.document_id for d in result.documents] == ["disk"]
+    assert result.usage["selector_total_tokens"] == 120
+    body = json.loads(requests[0].content)
+    assert body["model"] == "claude-haiku-5-5"
+    assert len(json.loads(body["messages"][0]["content"])["candidates"]) == expected_candidates
+
+
+@pytest.mark.parametrize("llm,configured,expected", [
+    ("claude", "ollama", "ollama"), ("openai", "", "ollama"), ("claude", "", "claude")])
+def test_explicit_rag_backend_wins(monkeypatch, llm, configured, expected):
+    monkeypatch.setenv("LLM_BACKEND", llm)
+    monkeypatch.setenv("RAG_BACKEND", configured)
+    assert rag.rag_backend() == expected

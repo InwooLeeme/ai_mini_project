@@ -69,7 +69,7 @@ prepare_request → route ─┬─ chat_answer                      (일반 대
 - Python 3.11 이상 (CI에서 3.11~3.14 검사)
 - [Ollama](https://ollama.com) — `LLM_BACKEND=ollama` 또는 `RAG_BACKEND=ollama`를 사용할 때
 - OpenAI API 키 — `openai` 백엔드를 사용할 때 (**과금**)
-- Claude API 키 — `claude` 백엔드를 사용할 때 (**크레딧 사용**, 런북 검색용 Ollama도 필요)
+- Claude API 키 — `claude` 백엔드를 사용할 때 (**크레딧 사용**, Ollama 불필요)
 - LangSmith API 키 — 추적을 기록할 때 (선택)
 
 ### 설치
@@ -92,7 +92,7 @@ bash sh/setup_ollama.sh             # qwen3:0.6b / qwen3:8b / embeddinggemma:300
 | 모델 없이 서버 기동 | `bash sh/run_agent_fake.sh` | 외부 서비스 불필요, 정해진 응답 |
 | 로컬 모델로 서버 기동 | `bash sh/run_agent_ollma.sh` | 비용 없음 |
 | OpenAI로 서버 기동 | `bash sh/run_agent_openai.sh` | LLM·RAG 모두 OpenAI, **과금** (실행 전 확인) |
-| Claude로 서버 기동 | `bash sh/run_agent_claude.sh` | 답변은 Claude, 런북 검색은 로컬 Ollama, **크레딧 사용** (실행 전 확인) |
+| Claude로 서버 기동 | `bash sh/run_agent_claude.sh` | 답변과 런북 선택 모두 Claude, **크레딧 사용** (실행 전 확인) |
 | 웹 채팅 화면 | `bash sh/run_frontend.sh` | 서버 기동 후 `http://localhost:8600` |
 
 서버가 뜨면 다음과 같이 호출합니다.
@@ -109,7 +109,7 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` / `claude` |
-| `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai`. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
+| `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai` / `claude`. `claude`는 임베딩 대신 키워드 검색으로 후보를 찾으며, `claude`로 답변할 때의 기본값. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
 | `SUPERVISOR_VERSION` | `v2` | `v1`이면 검증·RAG 없는 legacy 선형 파이프라인 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
@@ -122,6 +122,7 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | `OLLAMA_VALIDATOR_MODEL` | `qwen3:8b` | 로컬 답변 검증 모델 (Writer와 별도 설정) |
 | `RAG_EMBEDDING_MODEL` / `RAG_SELECTION_MODEL` | `embeddinggemma:300m` / `qwen3:8b` | Ollama RAG 모델 |
 | `RAG_OPENAI_EMBEDDING_MODEL` / `RAG_OPENAI_SELECTION_MODEL` | `text-embedding-3-small` / `gpt-4o-mini` | OpenAI RAG 모델 |
+| `RAG_CLAUDE_SELECTION_MODEL` | `claude-haiku-5-5` | Claude 런북 선택 모델 |
 | `RAG_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama 주소 |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY` | — | LangSmith 추적 (실행 스크립트가 백엔드별 프로젝트를 지정) |
 
@@ -170,7 +171,8 @@ git config core.hooksPath .githooks
 │   ├── runtime.py            # 모델·MCP·저장소·RAG 조립과 정리
 │   ├── targets.py            # 대상 시스템 확인
 │   ├── evidence.py           # 조사 자료 수집
-│   ├── rag.py                # 런북 RAG (임베딩 검색 + 근거 선택)
+│   ├── rag.py                # 런북 RAG (후보 검색 + 근거 선택)
+│   ├── lexical.py            # 임베딩 없는 런북 키워드 검색 (BM25)
 │   ├── writer.py             # 답변 초안 생성
 │   ├── validation.py         # 답변 내용 검증
 │   ├── mcp_client.py         # 다중 MCP 세션 클라이언트

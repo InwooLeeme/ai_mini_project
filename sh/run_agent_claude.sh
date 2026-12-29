@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 실제 Claude API로 에이전트를 기동해 두는 스크립트. 런북 검색은 기본적으로 로컬 Ollama를 쓴다.
+# 실제 Claude API로 에이전트를 기동해 두는 스크립트. 런북 선택도 기본적으로 Claude를 쓴다.
 #
 # ⚠️ 요청마다 ANTHROPIC_API_KEY가 속한 Claude Console 조직의 크레딧을 쓴다.
 #
@@ -19,7 +19,7 @@ if [ ! -f .env ]; then
     exit 1
 fi
 set -a; source .env; set +a
-export RAG_BACKEND="${RAG_BACKEND:-ollama}"
+export RAG_BACKEND="${RAG_BACKEND:-claude}"
 export LANGCHAIN_PROJECT="capstone-all-total-claude"
 
 if [ -z "${ANTHROPIC_API_KEY:-}" ] || [ "$ANTHROPIC_API_KEY" = "sk-ant-..." ]; then
@@ -30,7 +30,7 @@ fi
 if [ "$RAG_BACKEND" = "ollama" ]; then
     INSTALLED="$(curl -s --max-time 2 "${RAG_OLLAMA_URL:-http://127.0.0.1:11434}/api/tags" || true)"
     if [ -z "$INSTALLED" ]; then
-        echo "ERROR: 런북 검색에 쓸 Ollama가 실행 중이 아닙니다 — 'ollama serve' 후 다시 실행하세요."
+        echo "ERROR: 런북 검색에 쓸 Ollama가 실행 중이 아닙니다 — 'ollama serve' 후 다시 실행하거나 .env의 RAG_BACKEND를 지우세요."
         exit 1
     fi
     for m in "${RAG_EMBEDDING_MODEL:-embeddinggemma:300m}" "${RAG_SELECTION_MODEL:-qwen3:8b}"; do
