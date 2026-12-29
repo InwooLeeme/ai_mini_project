@@ -133,13 +133,10 @@ def test_real_writer_prompt_contains_source_uri_and_all_selected_documents(backe
     model_class = getattr(module, "OpenAIQualityLLM" if backend == "openai" else "OllamaQualityLLM")
     model = model_class("test", 0)
     captured = []
-    def chat(system, user, **kwargs):
+    async def chat(system, user, **kwargs):
         captured.append((system, user))
         return "1) 근거 기반 결과", {"usd": 0}
-    model._chat = chat
-    async def stream(system, user, **kwargs):
-        return chat(system, user, **kwargs)
-    model._chat_stream = stream
+    model._chat = model._chat_stream = chat
     collected = [{"source": "runbook", "uri": f"runbook://{name}", "data": f"# {name}\n1. 확인"}
                  for name in ["cpu", "memory"]]
     asyncio.run(model.write("장애", collected, 1, None))

@@ -23,6 +23,7 @@ import os
 import httpx
 from langsmith import get_current_run_tree, traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
+from .llm_http import post_with_retry
 from .llm_roles import (PLAN_SYSTEM, ROUTE_SYSTEM, build_chat_prompt, parse_plan, parse_route,
                         plan_user, rendered_prompt, token_usage)
 from .writer import build_writer_prompt
@@ -86,7 +87,7 @@ class OpenAILLM:
         self.api_key = os.environ.get("OPENAI_API_KEY", "")
 
     def _request(self, system: str, user: str, json_mode: bool = False) -> tuple[dict, dict]:
-        """동기·비동기 호출이 동일한 모델·인증·입력 설정을 사용하도록 구성한다."""
+        """모든 호출이 동일한 모델·인증·입력 설정을 사용하도록 구성한다."""
         if not self.api_key:
             raise RuntimeError(
                 "OPENAI_API_KEY가 설정되지 않았습니다 — .env 또는 환경변수로 지정하세요."
@@ -117,21 +118,17 @@ class OpenAILLM:
             tokens = 0
         return content, token_usage(self.name, tokens, self.usd_per_1k)
 
-    def _chat(self, system: str, user: str, json_mode: bool = False) -> tuple[str, dict]:
-        payload, headers = self._request(system, user, json_mode)
-        return self._response(httpx.post(OPENAI_URL, json=payload, headers=headers, timeout=120.0))
-
-    async def _achat(self, system: str, user: str, json_mode: bool = False) -> tuple[str, dict]:
-        """분석 요청을 비차단 HTTP로 실행하고 취소 시 연결을 정리한다."""
+    async def _chat(self, system: str, user: str, json_mode: bool = False) -> tuple[str, dict]:
+        """비차단 HTTP로 실행하고 취소 시 연결을 정리한다."""
         payload, headers = self._request(system, user, json_mode)
         async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(OPENAI_URL, json=payload, headers=headers)
+            response = await post_with_retry(client, OPENAI_URL, json=payload, headers=headers)
             return self._response(response)
 
     @traceable(run_type="llm", name="openai.review")
     async def review(self, query, draft, collected, targets):
         from .validation import REVIEW_INSTRUCTIONS, review_input
-        return await self._achat(REVIEW_INSTRUCTIONS,
+        return await self._chat(REVIEW_INSTRUCTIONS,
                                  review_input(query, draft, collected, targets), json_mode=True)
 
 
@@ -139,20 +136,20 @@ class OpenAIFastLLM(OpenAILLM):
     """분류·계획·단순 대화 전담 (저비용 모델, 기본 gpt-4o-mini)."""
 
     @traceable(run_type="llm", name="openai_fast.route")
-    def route(self, query: str) -> tuple[dict, dict]:
-        content, usage = self._chat(ROUTE_SYSTEM + " " + ROUTE_INSTRUCTIONS, query, json_mode=True)
+    async def route(self, query: str) -> tuple[dict, dict]:
+        content, usage = await self._chat(ROUTE_SYSTEM + " " + ROUTE_INSTRUCTIONS, query, json_mode=True)
         return parse_route(content, query), usage
 
     @traceable(run_type="llm", name="openai_fast.plan")
-    def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
-        content, usage = self._chat(PLAN_SYSTEM + " " + PLAN_INSTRUCTIONS,
+    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
+        content, usage = await self._chat(PLAN_SYSTEM + " " + PLAN_INSTRUCTIONS,
                                     plan_user(query, procedure_prompt), json_mode=True)
         return parse_plan(content, query), usage
 
     @traceable(run_type="llm", name="openai_fast.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:
         """현재 관측의 비교 가설을 반환하며 RAG 실행을 막지 않는다."""
-        return await self._achat(ANALYSIS_INSTRUCTIONS, analysis_facts(collected))
+        return await self._chat(ANALYSIS_INSTRUCTIONS, analysis_facts(collected))
 
     @traceable(run_type="llm", name="openai_fast.chat")
     async def chat(self, query: str, history: list[dict], on_token=None) -> tuple[str, dict]:
@@ -160,7 +157,7 @@ class OpenAIFastLLM(OpenAILLM):
         아직 stream=True로 호출하지 않아 토큰 단위 중계는 하지 않고 완성된 응답을 한 번에
         전달한다."""
         system, user = build_chat_prompt(query, history)
-        content, usage = self._chat(system, user)
+        content, usage = await self._chat(system, user)
         usage["prompt"] = rendered_prompt(system, user)
         if on_token is not None:
             on_token(content)
@@ -176,7 +173,7 @@ class OpenAIQualityLLM(OpenAILLM):
         아직 stream=True로 호출하지 않아 토큰 단위 중계는 하지 않고 완성된 응답을 한 번에
         전달한다."""
         system, user = build_writer_prompt(query, collected, feedback)
-        content, usage = self._chat(system, user)
+        content, usage = await self._chat(system, user)
         usage["prompt"] = rendered_prompt(system, user)
         if on_token is not None:
             on_token(content)

@@ -83,8 +83,6 @@ def test_writer_preserves_prompt_transport_usage_and_callback(monkeypatch, backe
     original_client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original_client(
         transport=httpx.MockTransport(respond), **kw))
-    monkeypatch.setattr(httpx, "post", lambda url, *, json, **kw: respond(
-        httpx.Request("POST", url, json=json)))
     model = (OpenAIQualityLLM if backend == "openai" else OllamaQualityLLM)("writer-model", 0.005)
     answer, usage = asyncio.run(model.write("상태 확인", collected, 2, feedback, on_token=pieces.append))
     assert collected == original

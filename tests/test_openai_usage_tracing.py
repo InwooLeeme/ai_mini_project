@@ -27,8 +27,6 @@ def invoke(monkeypatch):
         }
         if broken_choices:
             body["choices"] = []
-        monkeypatch.setattr("agent.openai_llm.httpx.post", lambda url, **kwargs:
-                            httpx.Response(status, json=body, request=httpx.Request("POST", url)))
         monkeypatch.setattr("agent.openai_llm.httpx.AsyncClient", lambda **kwargs:
                             async_client(transport=httpx.MockTransport(
                                 lambda request: httpx.Response(status, json=body)), **kwargs))
@@ -39,9 +37,9 @@ def invoke(monkeypatch):
         @traceable(name="test_parent")
         async def parent():
             if method == "route":
-                return fast.route("CPU 확인", langsmith_extra=extra)
+                return await fast.route("CPU 확인", langsmith_extra=extra)
             if method == "plan":
-                return fast.plan("CPU 확인", "확인 절차", langsmith_extra=extra)
+                return await fast.plan("CPU 확인", "확인 절차", langsmith_extra=extra)
             if method == "analyze":
                 return await fast.analyze([], langsmith_extra=extra)
             if method == "chat":

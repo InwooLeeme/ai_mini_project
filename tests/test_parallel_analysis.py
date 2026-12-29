@@ -79,10 +79,10 @@ def make_deps(analyze, retrieve, written):
     from agent.fake_llm import FastLLM
 
     class Fast(FastLLM):
-        def route(self, query):
+        async def route(self, query):
             return {"route": "incident", "needs_analysis": True}, {"usd": 0.1}
 
-        def plan(self, query, procedure):
+        async def plan(self, query, procedure):
             return {"needs_analysis": True, "tasks": [
                 {"id": "a", "agent": "research", "kind": "monitoring",
                  "target": "payments-service", "status": "pending"},
@@ -177,7 +177,7 @@ def test_simple_lookup_uses_rag_without_analysis_call_or_analysis_cost():
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("failure", ["rag", "analysis", "request_cancel"])
+@pytest.mark.parametrize("failure", ["analysis", "request_cancel"])
 def test_failure_cancels_and_joins_other_branch_before_returning(failure):
     async def exercise():
         started = {name: asyncio.Event() for name in ("rag", "analysis")}

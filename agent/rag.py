@@ -14,6 +14,8 @@ import httpx
 from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 
+from .llm_http import post_with_retry
+
 
 @dataclass(frozen=True)
 class Document:
@@ -106,7 +108,7 @@ class OllamaModels:
     async def embed(self, texts):
         """입력을 자동 절단하지 않고 실제 벡터를 반환한다."""
         async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-            response = await client.post(self.url + "/api/embed", json={
+            response = await post_with_retry(client, self.url + "/api/embed", json={
                 "model": self.embedding_model, "input": texts, "truncate": False,
                 "keep_alive": "30m"})
             response.raise_for_status()
@@ -125,7 +127,7 @@ class OllamaModels:
         schema = selection_schema(documents)
         schema["properties"]["document_ids"]["maxItems"] = len(documents)
         async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-            response = await client.post(self.url + "/api/chat", json={
+            response = await post_with_retry(client, self.url + "/api/chat", json={
                 "model": self.selection_model, "stream": False, "think": False,
                 "format": schema, "keep_alive": "30m",
                 "options": {"temperature": 0, "seed": 42, "num_predict": 128},
@@ -248,7 +250,7 @@ class OpenAIModels:
     async def embed(self, texts):
         headers = self._headers()
         async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(self.url + "/embeddings", headers=headers, json={
+            response = await post_with_retry(client, self.url + "/embeddings", headers=headers, json={
                 "model": self.embedding_model, "input": texts})
             response.raise_for_status()
             body = response.json()
@@ -265,7 +267,7 @@ class OpenAIModels:
         """Ollama와 같은 프롬프트·스키마를 strict 구조화 출력으로 강제한다."""
         headers = self._headers()
         async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(self.url + "/chat/completions", headers=headers, json={
+            response = await post_with_retry(client, self.url + "/chat/completions", headers=headers, json={
                 "model": self.selection_model, "temperature": 0, "seed": 42, "max_tokens": 128,
                 "response_format": {"type": "json_schema", "json_schema": {
                     "name": "evidence_selection", "strict": True,
@@ -293,7 +295,7 @@ class OpenAIModels:
 
 def build_models():
     """RAG_BACKEND=ollama(기본) | openai."""
-    backend = os.getenv("RAG_BACKEND", "ollama")
+    backend = os.getenv("RAG_BACKEND") or "ollama"
     if backend == "ollama":
         return OllamaModels()
     if backend == "openai":
@@ -465,7 +467,7 @@ async def build_retriever(mcp):
     models = build_models()
     retriever = await RunbookRetriever.create(documents, models, models)
     retriever.metadata.update(
-        rag_backend=os.getenv("RAG_BACKEND", "ollama"),
+        rag_backend=os.getenv("RAG_BACKEND") or "ollama",
         embedding_model=models.embedding_model, selection_model=models.selection_model,
         selection_format="compact_reason_code_v1",
         source_sha256={d.document_id: hashlib.sha256(d.text.encode()).hexdigest() for d in documents})

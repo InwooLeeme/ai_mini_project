@@ -12,15 +12,20 @@ server.py는 평소처럼(fake/ollama/openai 아무 백엔드로나) 8100에 미
 실행:
     python3 web_demo_server.py        # http://localhost:8600 에서 채팅 화면 오픈
 """
+import os
 from pathlib import Path
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+
+from agent.request_guard import reject_cross_site
 
 BACKEND = "http://127.0.0.1:8100"
 HERE = Path(__file__).parent
+# 인증이 없어 접속자가 모든 대화를 보고 과금 요청도 보낼 수 있다. 외부 공개는 명시할 때만 한다.
+HOST = os.environ.get("WEB_HOST") or "127.0.0.1"
 
 app = FastAPI()
 
@@ -51,7 +56,7 @@ async def proxy_threads():
     return JSONResponse(r.json(), status_code=r.status_code)
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(reject_cross_site)])
 async def proxy_chat(req: Request):
     body = await req.body()
     async with httpx.AsyncClient(timeout=120.0) as client:
@@ -60,7 +65,7 @@ async def proxy_chat(req: Request):
     return JSONResponse(r.json(), status_code=r.status_code)
 
 
-@app.get("/chat/stream")
+@app.get("/chat/stream", dependencies=[Depends(reject_cross_site)])
 async def proxy_stream(message: str, thread_id: str = "web-demo"):
     async def relay():
         async with httpx.AsyncClient(timeout=None) as client:
@@ -76,4 +81,4 @@ async def proxy_stream(message: str, thread_id: str = "web-demo"):
 
 if __name__ == "__main__":
     print("브라우저에서 http://localhost:8600 을 열어보세요 (server.py가 8100에 떠 있어야 합니다)")
-    uvicorn.run(app, host="0.0.0.0", port=8600)
+    uvicorn.run(app, host=HOST, port=8600)

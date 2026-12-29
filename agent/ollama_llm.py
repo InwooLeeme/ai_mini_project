@@ -15,6 +15,7 @@ import json
 import httpx
 from langsmith import traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
+from .llm_http import post_with_retry
 from .llm_roles import (PLAN_SCHEMA, PLAN_SYSTEM, ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt,
                         parse_plan, parse_route, plan_user, rendered_prompt, token_usage)
 from .writer import build_writer_prompt
@@ -27,7 +28,7 @@ class OllamaLLM:
         self.model = model
         self.usd_per_1k = usd_per_1k_tokens
 
-    def _chat(self, system: str, user: str, schema: dict | None = None) -> tuple[str, dict]:
+    async def _chat(self, system: str, user: str, schema: dict | None = None) -> tuple[str, dict]:
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system},
@@ -37,7 +38,8 @@ class OllamaLLM:
         }
         if schema is not None:
             payload["format"] = schema
-        resp = httpx.post(OLLAMA_URL, json=payload, timeout=300.0)
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            resp = await post_with_retry(client, OLLAMA_URL, json=payload)
         resp.raise_for_status()
         data = resp.json()
         content = data["message"]["content"]
@@ -85,7 +87,7 @@ class OllamaLLM:
             {"role": "user", "content": review_input(query, draft, collected, targets)}],
             "stream": False, "format": REVIEW_SCHEMA, "options": {"temperature": 0.0}}
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(OLLAMA_URL, json=payload)
+            resp = await post_with_retry(client, OLLAMA_URL, json=payload)
             resp.raise_for_status()
             data = resp.json()
         tokens = (data.get("prompt_eval_count") or 0) + (data.get("eval_count") or 0)
@@ -96,14 +98,14 @@ class OllamaFastLLM(OllamaLLM):
     """분류·계획·단순 대화 전담 (저사양 소형 모델)."""
 
     @traceable(run_type="llm", name="ollama_fast.route")
-    def route(self, query: str) -> tuple[dict, dict]:
+    async def route(self, query: str) -> tuple[dict, dict]:
         # Ollama는 format=<JSON Schema>로 스키마 자체를 강제한다.
-        content, usage = self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA)
+        content, usage = await self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA)
         return parse_route(content, query), usage
 
     @traceable(run_type="llm", name="ollama_fast.plan")
-    def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
-        content, usage = self._chat(PLAN_SYSTEM, plan_user(query, procedure_prompt), schema=PLAN_SCHEMA)
+    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
+        content, usage = await self._chat(PLAN_SYSTEM, plan_user(query, procedure_prompt), schema=PLAN_SCHEMA)
         return parse_plan(content, query), usage
 
     @traceable(run_type="llm", name="ollama_fast.analyze")

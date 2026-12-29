@@ -1,4 +1,5 @@
 """실행 환경을 조립하고 MCP·저장소의 수명을 같은 태스크에서 관리한다."""
+import logging
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -12,6 +13,8 @@ from .graph import build_graph
 from .mcp_client import MCPClient
 from .session_store import SqliteSessionStore
 from .rag import build_retriever
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -32,12 +35,20 @@ def _flush_traces():
         pass
 
 
+async def default_retriever(mcp):
+    """fake 백엔드는 외부 서비스 없이 켜져야 하므로, 명시한 경우에만 RAG 모델을 연결한다."""
+    if os.environ.get("LLM_BACKEND", "fake") == "fake" and not os.environ.get("RAG_BACKEND"):
+        logger.warning("fake 백엔드: 런북 RAG 대신 규칙 기반 조회를 사용합니다 (RAG_BACKEND로 변경)")
+        return None
+    return await build_retriever(mcp)
+
+
 @asynccontextmanager
 async def create_runtime(
     *, mcp_factory: Callable = MCPClient,
     llm_factory: Callable = build_llms,
     session_store_factory: Callable = SqliteSessionStore,
-    retriever_factory: Callable | None = build_retriever,
+    retriever_factory: Callable | None = default_retriever,
 ):
     """서버 수명당 한 번 조립하며, 조립·실행 실패 시에도 만든 자원을 정리한다.
 

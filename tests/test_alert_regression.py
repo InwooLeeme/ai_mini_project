@@ -175,7 +175,10 @@ def test_limited_final_response_and_history_preserve_original_alerts(transport, 
     with TestClient(app) as client:
         deps = app.state.deps
         # 원본 질문의 실모델 라우팅 결과를 고정한다(fake 라우터의 키워드 평가는 범위 밖).
-        deps.fast_llm.route = lambda query: ({'route': 'incident', 'needs_analysis': True}, {'usd': 0})
+        async def route(query):
+            return {'route': 'incident', 'needs_analysis': True}, {'usd': 0}
+
+        deps.fast_llm.route = route
         deps.evidence_collector = Collector()
         deps.quality_llm.write = write
         deps.quality_llm.review = review

@@ -32,6 +32,10 @@ MODELS=("$FAST_MODEL" "$QUALITY_MODEL")
 if [ "$VALIDATOR_MODEL" != "$FAST_MODEL" ] && [ "$VALIDATOR_MODEL" != "$QUALITY_MODEL" ]; then
     MODELS+=("$VALIDATOR_MODEL")
 fi
+if [ "${RAG_BACKEND:-ollama}" = "ollama" ]; then
+    MODELS+=("${RAG_SELECTION_MODEL:-qwen3:8b}")
+    EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL:-embeddinggemma:300m}"
+fi
 export LANGCHAIN_PROJECT="capstone-all-total-ollama"   # fake 모드와 프로젝트 분리
 echo "LangSmith: project=$LANGCHAIN_PROJECT tracing=${LANGCHAIN_TRACING_V2:-}"
 echo "모델: fast=$FAST_MODEL / writer=$QUALITY_MODEL / validator=$VALIDATOR_MODEL"
@@ -50,7 +54,7 @@ fi
 curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 \
     || { echo "ERROR: ollama serve 기동 실패"; exit 1; }
 
-for m in "${MODELS[@]}"; do
+for m in "${MODELS[@]}" ${EMBEDDING_MODEL:-}; do
     # grep -q는 pipefail에서 SIGPIPE(141)를 유발하므로 전체를 읽는 형태로 검사
     ollama list | grep "^${m}" >/dev/null \
         || { echo "ERROR: 모델 $m 미설치 — 'ollama pull $m' 후 재실행"; exit 1; }

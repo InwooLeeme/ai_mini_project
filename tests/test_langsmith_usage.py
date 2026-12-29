@@ -12,7 +12,8 @@ from langsmith import Client, traceable, tracing_context, get_current_run_tree
 import httpx
 import langsmith_usage as usage
 from openai_baseline_server import make_recorded_post
-from agent.openai_llm import OpenAILLM, OpenAIFastLLM, OpenAIQualityLLM
+from agent.llm_roles import parse_route
+from agent.openai_llm import OPENAI_URL, OpenAILLM
 
 
 RESPONSE = {
@@ -21,6 +22,23 @@ RESPONSE = {
               "prompt_tokens_details": {"cached_tokens": 40},
               "completion_tokens_details": {"reasoning_tokens": 5}},
 }
+
+
+class PreservedBaselineLLM(OpenAILLM):
+    """보존본 Before의 동기 httpx.post 전송을 재현한다. 현재 구현은 비동기다."""
+    @usage.with_virtual_cost_metadata
+    def _chat(self, system, user, json_mode=False):
+        payload, headers = self._request(system, user, json_mode)
+        return self._response(httpx.post(OPENAI_URL, json=payload, headers=headers, timeout=120.0))
+
+    @traceable(run_type="llm", name="baseline.route")
+    def route(self, query):
+        content, used = self._chat("route", query, json_mode=True)
+        return parse_route(content, query), used
+
+    @traceable(run_type="llm", name="baseline.write")
+    async def write(self, query):
+        return self._chat("write", query)
 
 
 class UsageTests(unittest.TestCase):
@@ -117,11 +135,10 @@ class UsageTests(unittest.TestCase):
         post = make_recorded_post(transport, lambda name, entry: records.append(entry), lambda: "thread")
         with patch.dict(os.environ, {"OPENAI_API_KEY": "offline-test-key"}), \
              patch("httpx.post", post), \
-             patch.object(OpenAILLM, "_chat", usage.with_virtual_cost_metadata(OpenAILLM._chat)), \
              tracing_context(enabled="local", client=self.client):
-            route, fast_usage = OpenAIFastLLM("gpt-4o-mini", 0.00015).route("CPU 확인")
+            route, fast_usage = PreservedBaselineLLM("gpt-4o-mini", 0.00015).route("CPU 확인")
             answer, quality_usage = asyncio.run(
-                OpenAIQualityLLM("gpt-4o", 0.005).write("CPU 확인", [], 1, None))
+                PreservedBaselineLLM("gpt-4o", 0.005).write("CPU 확인"))
         self.assertEqual(route, {"route": "incident", "needs_analysis": True})
         self.assertEqual(answer, "1) unchanged answer")
         self.assertEqual(fast_usage["usd"], 0.000018)
