@@ -12,7 +12,7 @@ Validator 내용 검증을 포함한 현재 동작은 [내용 검증 안내](../
 
 ## 1. 자동화 테스트
 
-프로젝트 루트에서 실행한다. Python 3.11 이상이 필요하며 현재 검증 환경은 3.14다.
+프로젝트 루트에서 실행한다. Python 3.11 이상이 필요하며 CI는 3.11~3.14에서 검사한다.
 
 ```sh
 .venv/bin/python -m pip install -r requirements-dev.txt

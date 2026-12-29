@@ -11,6 +11,7 @@ incident: resolve_targets(불명확하면 확인 요청으로 종료)
 각 노드는 @traceable로 LangSmith에 계층 트리로 기록된다.
 """
 import asyncio
+import logging
 import math
 from functools import partial
 from typing import TypedDict
@@ -25,6 +26,8 @@ from .evidence import ResearchTask
 from .analysis_policy import comparison_requested
 from .targets import (KNOWN_SYSTEMS, classify_followup, is_runbook_request,
                       load_runbook_titles, normalize_plan, resolve_targets)
+
+logger = logging.getLogger(__name__)
 
 
 class AgentState(TypedDict, total=False):
@@ -106,7 +109,7 @@ async def route_node(state: AgentState, deps: SupervisorDeps, *, runbook_titles:
         # 시스템 이름만 고른 후속 응답을 일반 대화로 오분류하지 않는다.
         result, usage = {"route": "incident", "needs_analysis": False}, {"usd": 0}
     else:
-        result, usage = deps.fast_llm.route(state["query"])
+        result, usage = await deps.fast_llm.route(state["query"])
     event = {"type": "RouteDecided", "route": result["route"]}
     return {"route": result["route"], "needs_analysis": result["needs_analysis"],
             "runbook_only": runbook_only,
@@ -163,7 +166,7 @@ async def plan_node(state: AgentState, deps: SupervisorDeps) -> dict:
         {"system_name": targets[0], "symptom": state["query"]},
         server=prompt_server,
     )
-    result, usage = deps.fast_llm.plan(state["query"], procedure)
+    result, usage = await deps.fast_llm.plan(state["query"], procedure)
     # 백엔드의 정규화와 별개로 실행 경계에서도 사용자 확정 목록을 강제한다.
     result = normalize_plan(result, targets)
     event = {"type": "PlanCreated", "task_count": len(result["tasks"]),
@@ -254,7 +257,16 @@ async def replan_check_node(state: AgentState, deps: SupervisorDeps) -> dict:
     if retriever is not None:
         observations = [c["data"] for c in state.get("collected", [])
                         if c["source"] == "monitoring"]
-        result = await retriever.search(state["query"], observations)
+        try:
+            result = await retriever.search(state["query"], observations)
+        except Exception as error:
+            # 검색 장애로 이미 수집한 관측까지 버리지 않는다. 근거 없음과는 구분해 알린다.
+            logger.warning("런북 검색 실패: 관측만으로 답변합니다", exc_info=True)
+            return {"collected": state.get("collected", []), "replan_rounds": 1,
+                    "retrieval": {"document_ids": [], "candidates": [],
+                                  "reason": "retrieval_failed", "usage": {}},
+                    "events": state["events"] + [
+                        {"type": "RunbookSearchFailed", "error_type": type(error).__name__}]}
         documents = [{"source": "runbook", "data": doc.text,
                       "document_id": doc.document_id, "uri": doc.uri}
                      for doc in result.documents]
@@ -349,9 +361,14 @@ async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
     writer = get_stream_writer()
     if "retrieval" in state and not state["retrieval"]["document_ids"]:
         # 미조회는 생성 모델이 빈 근거를 임의 조치로 채우지 못하도록 명시적으로 처리한다.
-        draft = ("1) " + ", ".join(state.get("resolved_targets", [])) + " 현재 질문과 관측에 맞는 런북 근거를 찾지 못했습니다. "
-                 "2) 구체적인 증상·오류 메시지·발생 시점을 확인하고 해당 대응 문서를 확보해 주세요. "
-                 "3) 근거 확인 전에는 특정 원인이나 조치를 확정할 수 없습니다.")
+        if state["retrieval"].get("reason") == "retrieval_failed":
+            draft = limited_answer(
+                state.get("collected", []), state.get("resolved_targets", []),
+                reason="런북 검색에 실패해 대응 절차를 확인하지 못했습니다. 원인과 조치를 확정하지 않습니다.")
+        else:
+            draft = ("1) " + ", ".join(state.get("resolved_targets", [])) + " 현재 질문과 관측에 맞는 런북 근거를 찾지 못했습니다. "
+                     "2) 구체적인 증상·오류 메시지·발생 시점을 확인하고 해당 대응 문서를 확보해 주세요. "
+                     "3) 근거 확인 전에는 특정 원인이나 조치를 확정할 수 없습니다.")
         writer({"type": "AnswerToken", "attempt": attempt, "phase": "draft", "delta": draft})
         return {"draft": draft, "last_prompt": None, "events": state["events"] + [
             {"type": "DraftWritten", "attempt": attempt, "length": len(draft)}]}

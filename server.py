@@ -9,6 +9,7 @@
 - LangSmith: 요청당 chat_request 루트 run 아래로 노드·LLM·MCP 호출이 계층 기록됨
 """
 import json
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
@@ -16,16 +17,20 @@ from dotenv import load_dotenv
 
 load_dotenv()   # LANGCHAIN_TRACING_V2 / API_KEY / PROJECT — import보다 먼저
 
-from fastapi import APIRouter, FastAPI, Request
+import httpx
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 from pydantic import BaseModel
 
+from agent.mcp_errors import MCPCallError
+from agent.request_guard import reject_cross_site
 from agent.runtime import AgentRuntime, create_runtime
 from agent.supervisor_v1 import run_v1
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class ChatRequest(BaseModel):   # Wave 1 — Pydantic 요청 검증
@@ -110,9 +115,26 @@ async def _handle_chat(app: FastAPI, message: str, thread_id: str) -> tuple[dict
     return result, (str(rt.id) if rt else None)
 
 
-@router.post("/chat")
+def _record_failure(app: FastAPI, message: str, thread_id: str, error: Exception) -> tuple[int, str]:
+    """실패한 질문도 이력에 남기고, 내부 오류 내용 대신 사용자용 상태 코드·안내를 돌려준다."""
+    logger.error("채팅 요청 처리 실패", exc_info=error)
+    if isinstance(error, (httpx.HTTPError, TimeoutError, MCPCallError)):
+        status, reply = 503, "모델 또는 모니터링 서비스에 연결하지 못해 답변을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+    else:
+        status, reply = 500, "내부 오류로 답변을 만들지 못했습니다. 서버 로그를 확인해 주세요."
+    store = app.state.deps.session_store
+    store.append(thread_id, "user", message)
+    store.append(thread_id, "assistant", reply)
+    return status, reply
+
+
+@router.post("/chat", dependencies=[Depends(reject_cross_site)])
 async def chat(req: ChatRequest, request: Request):
-    result, run_id = await _handle_chat(request.app, req.message, req.thread_id)
+    try:
+        result, run_id = await _handle_chat(request.app, req.message, req.thread_id)
+    except Exception as error:
+        status, reply = _record_failure(request.app, req.message, req.thread_id, error)
+        raise HTTPException(status, reply) from error
     return {"reply": result["final"], "events": result.get("events", []),
             "metadata": _metadata(request.app, result, run_id)}
 
@@ -129,12 +151,12 @@ async def threads(request: Request):
     return {"threads": request.app.state.deps.session_store.threads("t-web-")}
 
 
-@router.get("/chat/stream")
+@router.get("/chat/stream", dependencies=[Depends(reject_cross_site)])
 async def chat_stream(request: Request, message: str, thread_id: str = "default"):
     """Wave 3 — 그래프의 노드별 진행 상황을 SSE로 스트리밍.
 
     이벤트마다 'data: {json}\\n\\n' 형태로 내려보내고 마지막에 data: [DONE] 센티널을
-    보낸다 — 프론트엔드는 \\n\\n 경계로 이벤트를 분리해 파싱해야 한다(Wave 3b).
+    보낸다. 처리 중 실패하면 type=Error 이벤트로 안내한 뒤 정상 종료한다. 프론트엔드는 \\n\\n 경계로 이벤트를 분리해 파싱해야 한다(Wave 3b).
     """
     app = request.app
     deps = app.state.deps
@@ -178,9 +200,17 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
             yield f"data: {json.dumps(answer, ensure_ascii=False)}\n\n"
             deps.session_store.append(thread_id, "user", message)
             deps.session_store.append(thread_id, "assistant", final)
+
+    async def guarded():
+        try:
+            async for frame in gen():
+                yield frame
+        except Exception as error:
+            _, reply = _record_failure(app, message, thread_id, error)
+            yield f"data: {json.dumps({'type': 'Error', 'message': reply}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return StreamingResponse(guarded(), media_type="text/event-stream")
 
 
 # 기존 uvicorn server:app 진입점은 유지한다.

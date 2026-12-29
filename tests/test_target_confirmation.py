@@ -1,4 +1,5 @@
 """대상이 확정되기 전에는 조사하지 않고, 확정 후 원래 증상을 이어서 진단한다."""
+import asyncio
 import json
 
 import pytest
@@ -73,11 +74,14 @@ def test_unknown_original_name_does_not_override_explicit_correction():
 def test_confirmed_multiple_targets_override_incomplete_or_unrequested_model_plan():
     app, _, _ = make_test_app()
     with TestClient(app) as client:
-        app.state.deps.fast_llm.plan = lambda *args: ({
-            "needs_analysis": False,
-            "tasks": [{"id": "wrong", "agent": "research", "kind": "monitoring",
-                       "target": "auth-service", "status": "pending"}],
-        }, {"usd": 0.0})
+        async def incomplete_plan(*args):
+            return {
+                "needs_analysis": False,
+                "tasks": [{"id": "wrong", "agent": "research", "kind": "monitoring",
+                           "target": "auth-service", "status": "pending"}],
+            }, {"usd": 0.0}
+
+        app.state.deps.fast_llm.plan = incomplete_plan
         result = send(client, "gateway-service와 log-service 장애 진단")
         assert monitored(result) == ["gateway-service", "log-service"]
         plan = next(e for e in result["events"] if e["type"] == "PlanCreated")
@@ -148,8 +152,8 @@ def test_failed_diagnosis_keeps_pending_question_for_retry():
 
         original = collector.collect
         collector.collect = broken
-        with pytest.raises(TimeoutError):
-            send(client, "payments-service")
+        failed = client.post("/chat", json={"message": "payments-service", "thread_id": "targets"})
+        assert failed.status_code == 503
         assert store.pending_target("targets").query == "CPU 급증 진단"
         collector.collect = original
         result = send(client, "payments-service")
@@ -219,12 +223,15 @@ def test_planners_do_not_invent_targets_or_drop_explicit_targets(backend):
 
     cls = {"openai": OpenAIFastLLM, "ollama": OllamaFastLLM, "fake": FastLLM}[backend]
     llm = cls("test", 0)
-    llm._chat = lambda *a, **k: (json.dumps({"tasks": [
-        {"agent": "research", "target": "auth-service"}]}), {"usd": 0})
+
+    async def chat(*args, **kwargs):
+        return json.dumps({"tasks": [{"agent": "research", "target": "auth-service"}]}), {"usd": 0}
+
+    llm._chat = chat
     for question, expected in [
         ("CPU 급증 진단", []),
         ("payments-service-old 장애 진단", []),
         ("gateway-service와 log-service 장애 진단", ["gateway-service", "log-service"]),
     ]:
-        result, _ = llm.plan(question, "표준 절차")
+        result, _ = asyncio.run(llm.plan(question, "표준 절차"))
         assert [t["target"] for t in result["tasks"] if t["agent"] == "research"] == expected

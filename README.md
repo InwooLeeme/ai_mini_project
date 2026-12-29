@@ -66,8 +66,8 @@ prepare_request → route ─┬─ chat_answer                      (일반 대
 
 ### 요구 사항
 
-- Python 3.11 이상 (CI 기준 3.14)
-- [Ollama](https://ollama.com) — `LLM_BACKEND=ollama` 또는 `RAG_BACKEND=ollama`(기본값)를 사용할 때
+- Python 3.11 이상 (CI에서 3.11~3.14 검사)
+- [Ollama](https://ollama.com) — `LLM_BACKEND=ollama` 또는 `RAG_BACKEND=ollama`를 사용할 때
 - OpenAI API 키 — `openai` 백엔드를 사용할 때 (**과금**)
 - LangSmith API 키 — 추적을 기록할 때 (선택)
 
@@ -81,14 +81,14 @@ cp .env.example .env           # API 키 등 설정값 입력
 로컬 모델을 사용한다면 Ollama 모델을 준비합니다.
 
 ```bash
-bash sh/setup_ollama.sh             # qwen3:0.6b / qwen3:8b
-ollama pull embeddinggemma:300m     # RAG_BACKEND=ollama의 임베딩 모델
+bash sh/setup_ollama.sh             # qwen3:0.6b / qwen3:8b / embeddinggemma:300m
 ```
 
 ### 실행
 
 | 목적 | 명령 | 비고 |
 |---|---|---|
+| 모델 없이 서버 기동 | `bash sh/run_agent_fake.sh` | 외부 서비스 불필요, 정해진 응답 |
 | 로컬 모델로 서버 기동 | `bash sh/run_agent_ollma.sh` | 비용 없음 |
 | OpenAI로 서버 기동 | `bash sh/run_agent_openai.sh` | LLM·RAG 모두 OpenAI, **과금** (실행 전 확인) |
 | 웹 채팅 화면 | `bash sh/run_frontend.sh` | 서버 기동 후 `http://localhost:8600` |
@@ -107,7 +107,8 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` |
-| `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai` |
+| `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai`. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
+| `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
 | `SUPERVISOR_VERSION` | `v2` | `v1`이면 검증·RAG 없는 legacy 선형 파이프라인 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
 | `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·계획 / Writer 모델 |
@@ -127,6 +128,9 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | `GET` | `/version` | 실행 중인 supervisor 버전 |
 | `POST` | `/chat` | 답변과 메타데이터(`langsmith_run_id` 포함) 반환 |
 | `GET` | `/chat/stream` | SSE로 노드 이벤트를 전송하고 최종 답변 후 `[DONE]` |
+
+처리에 실패하면 `/chat`은 503(모델·모니터링 연결 실패) 또는 500과 `detail` 안내를, `/chat/stream`은 `Error` 이벤트를 반환하며 질문은 이력에 남습니다.
+모델 호출의 429·5xx·연결 끊김은 최대 3회 시도합니다(Ollama의 토큰 스트리밍 호출 제외). 런북 검색만 실패하면 확인된 관측으로 답합니다.
 
 ## 테스트
 

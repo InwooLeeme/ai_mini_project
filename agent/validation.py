@@ -430,8 +430,9 @@ class AnswerValidator:
                                 round((time.perf_counter() - started) * 1000, 3), called)
 
 
-def limited_answer(collected, targets):
-    lines = ['1) 진단 답변의 내용 검증을 완료하지 못해 원인과 조치를 확정하지 않습니다.']
+def limited_answer(collected, targets, *,
+                   reason='진단 답변의 내용 검증을 완료하지 못해 원인과 조치를 확정하지 않습니다.'):
+    lines = [f'1) {reason}']
     obs = observations(collected)
     for target in targets or list(obs):
         d = obs.get(target)

@@ -13,6 +13,7 @@
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source sh/_process.sh
 
 # 이 머신은 plain python3/python이 alias로 다른 경로를 가리켜 venv를 무시하는
 # 경우가 있어, 이 프로젝트 전용 .venv가 있으면 PATH 맨 앞에 명시적으로 꽂아둔다.
@@ -32,6 +33,10 @@ MODELS=("$FAST_MODEL" "$QUALITY_MODEL")
 if [ "$VALIDATOR_MODEL" != "$FAST_MODEL" ] && [ "$VALIDATOR_MODEL" != "$QUALITY_MODEL" ]; then
     MODELS+=("$VALIDATOR_MODEL")
 fi
+if [ "${RAG_BACKEND:-ollama}" = "ollama" ]; then
+    MODELS+=("${RAG_SELECTION_MODEL:-qwen3:8b}")
+    EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL:-embeddinggemma:300m}"
+fi
 export LANGCHAIN_PROJECT="capstone-all-total-ollama"   # fake 모드와 프로젝트 분리
 echo "LangSmith: project=$LANGCHAIN_PROJECT tracing=${LANGCHAIN_TRACING_V2:-}"
 echo "모델: fast=$FAST_MODEL / writer=$QUALITY_MODEL / validator=$VALIDATOR_MODEL"
@@ -50,7 +55,7 @@ fi
 curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 \
     || { echo "ERROR: ollama serve 기동 실패"; exit 1; }
 
-for m in "${MODELS[@]}"; do
+for m in "${MODELS[@]}" ${EMBEDDING_MODEL:-}; do
     # grep -q는 pipefail에서 SIGPIPE(141)를 유발하므로 전체를 읽는 형태로 검사
     ollama list | grep "^${m}" >/dev/null \
         || { echo "ERROR: 모델 $m 미설치 — 'ollama pull $m' 후 재실행"; exit 1; }
@@ -63,17 +68,18 @@ for m in "${MODELS[@]}"; do
 done
 
 # ── 2) 이전 실행 정리 ──────────────────────────────────────────────────
-lsof -ti:8100 | xargs kill -9 2>/dev/null || true
+free_port 8100 server.py
 # 대화 이력(session.db)은 재시작해도 유지한다. --reset을 주면 지우고 새로 시작한다.
 if [ "${1:-}" = "--reset" ]; then
     rm -f session.db
     echo "session.db를 지웠습니다 (--reset)."
 fi
 
+SERVER_PID=""
 cleanup() {
     echo
     echo "에이전트를 종료합니다..."
-    lsof -ti:8100 | xargs kill -9 2>/dev/null || true
+    [ -n "$SERVER_PID" ] && stop_process "$SERVER_PID"
     [ -n "$STARTED_OLLAMA" ] && kill "$STARTED_OLLAMA" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -81,13 +87,10 @@ trap cleanup EXIT
 # ── 3) 서버 기동 (백그라운드로 띄운 뒤 준비될 때까지 대기) ─────────────
 LLM_BACKEND=ollama SUPERVISOR_VERSION=v2 python3 server.py &
 SERVER_PID=$!
-for _ in $(seq 1 40); do
-    curl -s http://127.0.0.1:8100/health >/dev/null 2>&1 && break
-    sleep 0.5
-done
+wait_until_ready "$SERVER_PID" http://127.0.0.1:8100/health
 
 echo
-curl -s http://127.0.0.1:8100/health | python3 -m json.tool --no-ensure-ascii
+curl -s http://127.0.0.1:8100/health | python3 -m json.tool --no-ensure-ascii || true
 
 cat <<EOF
 
