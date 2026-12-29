@@ -3,6 +3,7 @@
 서버가 재시작돼도(새 프로세스, 새 인스턴스) 같은 session.db 파일을 다시 열므로
 대화 이력이 유지된다. in-memory dict였다면 재시작 즉시 소실됐을 상태다.
 """
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,12 +20,23 @@ class PendingTarget:
     query: str
 
 
+@dataclass(frozen=True)
+class LastDiagnosis:
+    """후속 질문이 이어받을 마지막 진단. 관측값은 달라지므로 저장하지 않는다."""
+    targets: tuple[str, ...]
+    query: str
+
+
 class SqliteSessionStore:
     def __init__(self, db_path: Path = DB_PATH):
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS messages ("
             " thread_id TEXT, role TEXT, content TEXT, created TEXT)"
+        )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS last_diagnoses ("
+            " thread_id TEXT PRIMARY KEY, targets TEXT NOT NULL, query TEXT NOT NULL)"
         )
         # 이전 버전의 질문을 보존하면서 식별자 열을 추가한다. 초기화끼리 경합하지 않게 잠근다.
         try:
@@ -97,4 +109,19 @@ class SqliteSessionStore:
         else:
             self.conn.execute("DELETE FROM pending_targets WHERE thread_id=? AND request_id=?",
                               (thread_id, expected_request_id))
+        self.conn.commit()
+
+    def last_diagnosis(self, thread_id: str) -> LastDiagnosis | None:
+        """이 대화에서 마지막으로 진단한 대상과 증상이 담긴 질문을 가져온다."""
+        row = self.conn.execute(
+            "SELECT targets, query FROM last_diagnoses WHERE thread_id=?", (thread_id,),
+        ).fetchone()
+        return LastDiagnosis(tuple(json.loads(row[0])), row[1]) if row else None
+
+    def set_last_diagnosis(self, thread_id: str, targets: list[str], query: str) -> None:
+        self.conn.execute(
+            "INSERT INTO last_diagnoses (thread_id, targets, query) VALUES (?, ?, ?) "
+            "ON CONFLICT(thread_id) DO UPDATE SET targets=excluded.targets, query=excluded.query",
+            (thread_id, json.dumps(targets), query),
+        )
         self.conn.commit()

@@ -24,8 +24,9 @@ from .deps import SupervisorDeps
 from .validation import AnswerValidator, issue_records, limited_answer
 from .evidence import ResearchTask
 from .analysis_policy import comparison_requested
-from .targets import (KNOWN_SYSTEMS, classify_followup, is_runbook_request,
-                      load_runbook_titles, normalize_plan, resolve_targets)
+from .targets import (KNOWN_SYSTEMS, classify_followup, confirmed_query, is_runbook_request,
+                      load_runbook_titles, normalize_plan, resolve_followup, resolve_targets,
+                      with_previous_question)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,10 @@ class AgentState(TypedDict, total=False):
     retrieval: dict
     resolved_targets: list[str]
     resumed_target: bool
+    own_query: str  # 이전 질문을 덧붙이지 않은 이번 요청
+    diagnosis_query: str  # 다음 후속 질문이 이어받을, 증상이 담긴 질문
+    inherited_target: bool
+    followup_suggestions: list[str]
     pending_request_id: str
     runbook_only: bool
     validation_status: str
@@ -65,14 +70,29 @@ def _cost(state: AgentState, usage: dict) -> float:
 def _confirmation(state: AgentState, query: str) -> dict:
     """조사 대신 선택지를 반환한다. 추천 시스템도 사용자가 선택하기 전에는 조회하지 않는다."""
     resolved = resolve_targets(query)
+    suggestions = list(resolved.suggestions) or state.get("followup_suggestions", [])
     event = {"type": "TargetConfirmationRequired", "reason": resolved.reason,
-             "choices": sorted(KNOWN_SYSTEMS), "suggestions": list(resolved.suggestions)}
-    hint = (f" 혹시 {', '.join(resolved.suggestions)}를 말씀하셨나요?"
-            if resolved.suggestions else "")
+             "choices": sorted(KNOWN_SYSTEMS), "suggestions": suggestions}
+    hint = f" 혹시 {', '.join(suggestions)}를 말씀하셨나요?" if suggestions else ""
     reply = ("진단할 대상 시스템을 확인해 주세요." + hint
              + "\n선택 가능: " + ", ".join(sorted(KNOWN_SYSTEMS))
              + "\n시스템 이름을 선택하거나 여러 이름을 함께 입력해 주세요. 취소도 가능합니다.")
     return {"final": reply, "events": state.get("events", []) + [event]}
+
+
+def _continue_diagnosis(state: AgentState, previous) -> dict:
+    """후속 질문에 이전 진단의 대상과 질문을 잇는다. 관측은 이어받지 않고 다시 조회한다."""
+    followup = resolve_followup(state["query"], previous.targets) if previous else None
+    if followup is None:
+        return {}
+    if not followup.targets:
+        return {"followup_suggestions": list(followup.suggestions)}
+    own = confirmed_query(state["query"], followup.targets)
+    query, question = with_previous_question(own, state["query"], previous.query)
+    return {"query": query, "own_query": own, "diagnosis_query": question,
+            "resolved_targets": list(followup.targets), "inherited_target": True,
+            "events": state.get("events", []) + [
+                {"type": "PreviousTargetReused", "targets": list(followup.targets)}]}
 
 
 @traceable(name="prepare_request_node")
@@ -82,9 +102,10 @@ async def prepare_request_node(state: AgentState, deps: SupervisorDeps) -> dict:
     store = getattr(deps, "session_store", None)
     if thread is None or store is None:
         return {}
+    previous = store.last_diagnosis(thread)
     pending = store.pending_target(thread)
     if pending is None:
-        return {}
+        return _continue_diagnosis(state, previous)
     decision = classify_followup(state["query"])
     if decision.kind == "cancel":
         store.clear_pending_target(thread, expected_request_id=pending.request_id)
@@ -92,21 +113,27 @@ async def prepare_request_node(state: AgentState, deps: SupervisorDeps) -> dict:
                 "events": state.get("events", []) + [{"type": "TargetConfirmationCancelled"}]}
     if decision.kind == "select":
         # 원문에 오타·배제 표현이 남아 있어도 이번에 확정한 목록을 실행 기준으로 삼는다.
-        return {"query": pending.query + "\n확정된 조사 대상: " + ", ".join(decision.targets),
+        own = query = confirmed_query(pending.query, decision.targets)
+        question = pending.query
+        if (previous and set(decision.targets) <= set(previous.targets)
+                and resolve_followup(pending.query, previous.targets)):
+            query, question = with_previous_question(own, pending.query, previous.query)
+        return {"query": query, "own_query": own, "diagnosis_query": question,
                 "resolved_targets": list(decision.targets), "resumed_target": True,
                 "pending_request_id": pending.request_id}
     if decision.kind == "clarify":
         return _confirmation(state, pending.query)
     store.clear_pending_target(thread, expected_request_id=pending.request_id)
-    return {}
+    return _continue_diagnosis(state, previous)
 
 
 @traceable(name="route_node")
 async def route_node(state: AgentState, deps: SupervisorDeps, *, runbook_titles: tuple[str, ...]) -> dict:
     """Wave 5 — 모든 쿼리가 무거운 파이프라인을 탈 필요는 없다."""
     runbook_only = is_runbook_request(state["query"], runbook_titles)
-    if state.get("resumed_target") or runbook_only:
-        # 시스템 이름만 고른 후속 응답을 일반 대화로 오분류하지 않는다.
+    if (state.get("resumed_target") or state.get("inherited_target")
+            or state.get("followup_suggestions") or runbook_only):
+        # 시스템 이름만 고른 응답이나 이전 진단에 이어진 질문을 일반 대화로 오분류하지 않는다.
         result, usage = {"route": "incident", "needs_analysis": False}, {"usd": 0}
     else:
         result, usage = await deps.fast_llm.route(state["query"])
@@ -124,7 +151,7 @@ async def resolve_targets_node(state: AgentState, deps: SupervisorDeps) -> dict:
         if getattr(deps, "runbook_retriever", None) is None:
             return {"final": "런북 검색 기능이 활성화되어 있지 않습니다. 검색 설정을 확인해 주세요."}
         return {"resolved_targets": []}
-    if state.get("resumed_target"):
+    if state.get("resumed_target") or state.get("inherited_target"):
         return {}
     resolved = resolve_targets(state["query"])
     if resolved.reason is None:
@@ -160,6 +187,10 @@ async def plan_node(state: AgentState, deps: SupervisorDeps) -> dict:
     if state.get("runbook_only"):
         return {"tasks": [], "needs_analysis": False,
                 "events": state["events"] + [{"type": "PlanCreated", "task_count": 0, "targets": []}]}
+    if state.get("thread_id") is not None and getattr(deps, "session_store", None) is not None:
+        # 진단이 도중에 실패해도 '그 서비스'가 더 오래된 대상을 가리키지 않도록 확정 직후 저장한다.
+        deps.session_store.set_last_diagnosis(
+            state["thread_id"], targets, state.get("diagnosis_query", state["query"]))
     prompt_server = await deps.mcp.find_prompt("incident_analysis_prompt")
     procedure = await deps.mcp.get_prompt(
         "incident_analysis_prompt",
@@ -179,7 +210,7 @@ async def plan_node(state: AgentState, deps: SupervisorDeps) -> dict:
 async def gate_node(state: AgentState, deps: SupervisorDeps) -> dict:
     """사용자의 명시적 비교 요청으로 분석 계획을 정규화한다. 관측 수는 수집 후 검사한다."""
     tasks = state["tasks"]
-    requested = comparison_requested(state["query"], KNOWN_SYSTEMS)
+    requested = comparison_requested(state.get("own_query", state["query"]), KNOWN_SYSTEMS)
     kept = [t for t in tasks if t["agent"] != "analysis"]
     analysis_tasks = [t for t in tasks if t["agent"] == "analysis"]
     removed = len(analysis_tasks) - (1 if requested and analysis_tasks else 0)
@@ -304,7 +335,7 @@ async def analysis_node(state: AgentState, deps: SupervisorDeps) -> dict:
             if isinstance(name, str) and name.strip():
                 observations[name] = item
     reason = None
-    if not comparison_requested(state["query"], KNOWN_SYSTEMS):
+    if not comparison_requested(state.get("own_query", state["query"]), KNOWN_SYSTEMS):
         reason = "explicit_comparison_not_requested"
     elif len(observations) < 2:
         reason = "insufficient_system_observations"

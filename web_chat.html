@@ -347,6 +347,7 @@ const EXAMPLES = [
 const STEP_LABELS = {
   TargetConfirmationRequired: () => '대상 시스템 확인 필요 · 선택 후 원래 질문으로 진단을 이어갑니다',
   TargetConfirmationCancelled: () => '대상 시스템 확인 취소',
+  PreviousTargetReused: e => `이전 진단 대상 이어받음 (시스템: ${e.targets.join(', ')})`,
   PlanCreated: e => `계획 수립: 할 일 ${e.task_count}가지${e.targets?.length ? ` (시스템: ${e.targets.join(', ')})` : ''}`,
   GateApplied: e => e.removed_analysis_tasks ? `불필요한 작업 ${e.removed_analysis_tasks}건 제거` : null,
   TaskCompleted: e => (e.source === 'monitoring'
