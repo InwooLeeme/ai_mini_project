@@ -10,6 +10,7 @@ from .deps import SupervisorDeps
 from .evidence import MCPEvidenceCollector
 from .model_factory import build_llms, build_answer_validator
 from .graph import build_graph
+from .llm_http import close_shared_client
 from .mcp_client import MCPClient
 from .session_store import SqliteSessionStore
 from .rag import build_retriever
@@ -81,4 +82,7 @@ async def create_runtime(
                 if store is not None:
                     store.close()
             finally:
-                _flush_traces()
+                try:
+                    await close_shared_client()
+                finally:
+                    _flush_traces()

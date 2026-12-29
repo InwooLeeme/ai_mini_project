@@ -70,10 +70,13 @@ def test_writer_preserves_prompt_transport_usage_and_callback(monkeypatch, backe
     def respond(request):
         requests.append(json.loads(request.content))
         if backend == "openai":
-            return httpx.Response(200, request=request, json={
-                "model": "writer-model", "choices": [{"message": {"content": "완성 답변"}}],
-                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
-            })
+            chunks = [{"choices": [{"delta": {"content": "완성 "}}]},
+                      {"choices": [{"delta": {"content": "답변"}}]},
+                      {"choices": [], "usage": {
+                          "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}}]
+            frames = [json.dumps(c, ensure_ascii=False) for c in chunks] + ["[DONE]"]
+            return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                                  content="".join(f"data: {frame}\n\n" for frame in frames))
         chunks = [{"message": {"content": "완성 "}, "done": False},
                   {"message": {"content": "답변"}, "done": True,
                    "prompt_eval_count": 100, "eval_count": 20}]
@@ -87,12 +90,12 @@ def test_writer_preserves_prompt_transport_usage_and_callback(monkeypatch, backe
     answer, usage = asyncio.run(model.write("상태 확인", collected, 2, feedback, on_token=pieces.append))
     assert collected == original
     assert answer == "완성 답변"
-    assert pieces == (["완성 답변"] if backend == "openai" else ["완성 ", "답변"])
+    assert pieces == ["완성 ", "답변"]
     assert len(requests) == 1
     assert requests[0]["messages"] == [
         {"role": "system", "content": EXPECTED_SYSTEM}, {"role": "user", "content": expected_user}]
     assert requests[0]["model"] == "writer-model"
-    assert requests[0].get("stream", False) is (backend == "ollama")
+    assert requests[0]["stream"] is True
     assert usage == {"model": f"{backend}:writer-model", "tokens": 120, "usd": 0.0006,
                      "prompt": f"[SYSTEM]\n{EXPECTED_SYSTEM}\n\n[USER]\n{expected_user}"}
 

@@ -18,12 +18,13 @@ OpenAI 계정에 실제 비용이 청구된다(run_openai.sh 실행 전 반드�
 
 사전 조건: 유효한 `OPENAI_API_KEY` 환경변수(.env).
 """
+import json
 import os
 
 import httpx
 from langsmith import get_current_run_tree, traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
-from .llm_http import post_with_retry
+from .llm_http import post_with_retry, shared_client, sse_data
 from .llm_roles import (PLAN_SYSTEM, ROUTE_SYSTEM, build_chat_prompt, parse_plan, parse_route,
                         plan_user, rendered_prompt, token_usage)
 from .writer import build_writer_prompt
@@ -107,7 +108,9 @@ class OpenAILLM:
     def _response(self, resp: httpx.Response) -> tuple[str, dict]:
         """호출 방식과 관계없이 실제 사용량과 기존 반환 계약을 보존한다."""
         resp.raise_for_status()
-        data = resp.json()
+        return self._parse(resp.json())
+
+    def _parse(self, data: dict) -> tuple[str, dict]:
         # 출력 파싱 실패나 상위 JSON 보정 여부와 무관하게 실측 사용량을 보존한다.
         _record_openai_usage(data, self.model)
         content = data["choices"][0]["message"]["content"]
@@ -121,9 +124,54 @@ class OpenAILLM:
     async def _chat(self, system: str, user: str, json_mode: bool = False) -> tuple[str, dict]:
         """비차단 HTTP로 실행하고 취소 시 연결을 정리한다."""
         payload, headers = self._request(system, user, json_mode)
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await post_with_retry(client, OPENAI_URL, json=payload, headers=headers)
-            return self._response(response)
+        response = await post_with_retry(shared_client(), OPENAI_URL, json=payload, headers=headers)
+        return self._response(response)
+
+    async def _chat_stream(self, system: str, user: str, on_token=None) -> tuple[str, dict]:
+        """사용자에게 보이는 답변을 생성되는 대로 on_token에 넘긴다. 받을 곳이 없으면 한 번에 받는다."""
+        if on_token is None:
+            content, usage = await self._chat(system, user)
+        else:
+            payload, headers = self._request(system, user)
+            payload |= {"stream": True, "stream_options": {"include_usage": True}}
+            response = await post_with_retry(shared_client(), OPENAI_URL, stream=True,
+                                             json=payload, headers=headers)
+            try:
+                content, usage = await self._read_stream(response, on_token)
+            finally:
+                await response.aclose()  # 요청 취소 시에도 생성과 과금이 이어지지 않게 끊는다.
+        usage["prompt"] = rendered_prompt(system, user)
+        return content, usage
+
+    async def _read_stream(self, response: httpx.Response, on_token) -> tuple[str, dict]:
+        """스트림 조각을 일반 응답과 같은 모양으로 모아 사용량 기록과 반환 계약을 공유한다."""
+        if not response.headers.get("content-type", "").startswith("text/event-stream"):
+            # 스트리밍을 지원하지 않는 응답은 완성된 답변으로 처리한다.
+            await response.aread()
+            content, usage = self._response(response)
+            on_token(content)
+            return content, usage
+        response.raise_for_status()
+        pieces, model, raw_usage, done = [], None, None, False
+        async for data in sse_data(response):
+            if data == "[DONE]":
+                done = True  # 본문을 끝까지 읽어야 연결이 재사용되므로 멈추지 않는다.
+                continue
+            chunk = json.loads(data)
+            if chunk.get("error"):
+                raise httpx.RemoteProtocolError("모델이 답변 생성 중 오류를 보냈습니다")
+            model = chunk.get("model") or model
+            raw_usage = chunk.get("usage") or raw_usage
+            for choice in chunk.get("choices") or []:
+                piece = (choice.get("delta") or {}).get("content")
+                if piece:
+                    pieces.append(piece)
+                    on_token(piece)
+        if not done:
+            # 중간에 끊긴 답변을 완성본으로 검증·저장하지 않는다.
+            raise httpx.RemoteProtocolError("모델 응답이 완료되기 전에 끊겼습니다")
+        return self._parse({"model": model, "usage": raw_usage,
+                            "choices": [{"message": {"content": "".join(pieces)}}]})
 
     @traceable(run_type="llm", name="openai.review")
     async def review(self, query, draft, collected, targets):
@@ -153,15 +201,8 @@ class OpenAIFastLLM(OpenAILLM):
 
     @traceable(run_type="llm", name="openai_fast.chat")
     async def chat(self, query: str, history: list[dict], on_token=None) -> tuple[str, dict]:
-        """ollama_llm.py와 인터페이스(on_token 콜백)만 맞춘다 — OpenAI Chat Completions를
-        아직 stream=True로 호출하지 않아 토큰 단위 중계는 하지 않고 완성된 응답을 한 번에
-        전달한다."""
         system, user = build_chat_prompt(query, history)
-        content, usage = await self._chat(system, user)
-        usage["prompt"] = rendered_prompt(system, user)
-        if on_token is not None:
-            on_token(content)
-        return content, usage
+        return await self._chat_stream(system, user, on_token=on_token)
 
 class OpenAIQualityLLM(OpenAILLM):
     """최종 답변 작성 전담 (고품질 모델, 기본 gpt-4o)."""
@@ -169,12 +210,5 @@ class OpenAIQualityLLM(OpenAILLM):
     @traceable(run_type="llm", name="openai_quality.write")
     async def write(self, query: str, collected: list[dict], attempt: int,
               feedback: str | None, on_token=None) -> tuple[str, dict]:
-        """ollama_llm.py와 인터페이스(on_token 콜백)만 맞춘다 — OpenAI Chat Completions를
-        아직 stream=True로 호출하지 않아 토큰 단위 중계는 하지 않고 완성된 응답을 한 번에
-        전달한다."""
         system, user = build_writer_prompt(query, collected, feedback)
-        content, usage = await self._chat(system, user)
-        usage["prompt"] = rendered_prompt(system, user)
-        if on_token is not None:
-            on_token(content)
-        return content, usage
+        return await self._chat_stream(system, user, on_token=on_token)
