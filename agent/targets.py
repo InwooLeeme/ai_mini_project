@@ -89,6 +89,49 @@ def resolve_targets(query: str) -> TargetResolution:
     return TargetResolution(known, None if known else "missing_system")
 
 
+_REFERENCE = re.compile(r"(?<![가-힣A-Za-z0-9])(?:그|해당)\s*(?:서비스|시스템|서버)(?P<plural>\s*들)?")
+_OTHER_SCOPE = re.compile(r"이전|다른|나머지|말고|빼고|빼\s*(?:줘|주)|제외|아니|대신")
+_CLOSING = re.compile(r"고마|고맙|감사|이름이\s*(?:뭐|무엇)")
+_CONTINUATION = re.compile(r"조치|대응|해결|원인|재시작|롤백|증설|런북")
+_SYMPTOM = re.compile(
+    r"CPU|메모리|디스크|네트워크|패킷|커넥션|응답|지연|느려|느리|급증|다운|오류|에러|누수|타임아웃|"
+    r"\b(?:memory|disk|network|latency|timeout|error|down)\b", re.IGNORECASE)
+
+
+def resolve_followup(query: str, previous: tuple[str, ...]) -> TargetResolution | None:
+    """이전 진단을 이어가는 질문이면 대상 또는 추천을, 별개의 질문이면 None을 반환한다.
+
+    '그 서비스'처럼 직접 가리킨 표현만 확정한다. 대상 없이 조치·원인만 묻는 질문이나
+    여러 시스템 중 하나를 가리키는 표현은 이전 대상을 추천하고 사용자에게 확인한다.
+    """
+    resolved = resolve_targets(query)
+    if (resolved.reason not in ("missing_system", "ambiguous_scope") or resolved.suggestions
+            or _OTHER_SCOPE.search(query) or _CLOSING.search(query)):
+        return None
+    reference = _REFERENCE.search(query)
+    if reference and (len(previous) == 1 or reference["plural"]):
+        return TargetResolution(previous)
+    if reference or _CONTINUATION.search(query):
+        return TargetResolution((), resolved.reason, previous)
+    return None
+
+
+def confirmed_query(query: str, targets: tuple[str, ...]) -> str:
+    """원문에 오타·지시 표현이 있어도 확정한 목록을 모델이 알 수 있게 덧붙인다."""
+    return query + "\n확정된 조사 대상: " + ", ".join(targets)
+
+
+def with_previous_question(query: str, question: str, previous_question: str) -> tuple[str, str]:
+    """증상이 없는 후속 질문에만 이전 질문을 붙인다. (모델용 질문, 다음에 이어받을 질문)을 반환한다.
+
+    새 증상을 말한 질문에 이전 증상을 섞으면 다른 장애의 런북이 검색된다.
+    """
+    if _SYMPTOM.search(question):
+        return query, question
+    return (query + "\n이전 질문(맥락 참고용이며 관측 근거 아님): " + previous_question,
+            previous_question)
+
+
 @dataclass(frozen=True)
 class FollowupDecision:
     """확인 대기의 응답을 한 번만 판별해 선택/재질문/취소/새 질문 중 하나로 보낸다."""
