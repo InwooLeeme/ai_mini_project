@@ -2,7 +2,7 @@
 
 prepare_request(확인 재개) → route → (chat 직행 | incident 파이프라인)
 incident: resolve_targets(불명확하면 확인 요청으로 종료)
-          → plan(MCP Prompt 절차 반영) → gate(권위 게이트) → research(가드+병렬+재시도)
+          → plan(대상별 조사 작업) → gate(권위 게이트) → research(가드+병렬+재시도)
           → replan_check(RAG·필요한 분석 병렬 실행 및 합류) → write
           → validate(반려 시 재작성) → finalize
 검색기를 주입하지 않은 기존 비교 경로는 재조사 → analysis 순서를 유지한다.
@@ -24,8 +24,8 @@ from .deps import SupervisorDeps
 from .validation import AnswerValidator, issue_records, limited_answer
 from .evidence import ResearchTask
 from .analysis_policy import comparison_requested
-from .targets import (KNOWN_SYSTEMS, classify_followup, confirmed_query, is_runbook_request,
-                      load_runbook_titles, normalize_plan, resolve_followup, resolve_targets,
+from .targets import (KNOWN_SYSTEMS, classify_followup, confirmation_suggestions, confirmed_query, is_runbook_request,
+                      load_runbook_titles, research_tasks, resolve_followup, resolve_targets,
                       with_previous_question)
 
 logger = logging.getLogger(__name__)
@@ -67,10 +67,11 @@ def _cost(state: AgentState, usage: dict) -> float:
     return round(state.get("cost_usd", 0.0) + usage["usd"], 6)
 
 
-def _confirmation(state: AgentState, query: str) -> dict:
+def _confirmation(state: AgentState, query: str, previous=None) -> dict:
     """조사 대신 선택지를 반환한다. 추천 시스템도 사용자가 선택하기 전에는 조회하지 않는다."""
     resolved = resolve_targets(query)
-    suggestions = list(resolved.suggestions) or state.get("followup_suggestions", [])
+    suggestions = (confirmation_suggestions(query, previous.targets if previous else ())
+                   or state.get("followup_suggestions", []))
     event = {"type": "TargetConfirmationRequired", "reason": resolved.reason,
              "choices": sorted(KNOWN_SYSTEMS), "suggestions": suggestions}
     hint = f" 혹시 {', '.join(suggestions)}를 말씀하셨나요?" if suggestions else ""
@@ -122,7 +123,7 @@ async def prepare_request_node(state: AgentState, deps: SupervisorDeps) -> dict:
                 "resolved_targets": list(decision.targets), "resumed_target": True,
                 "pending_request_id": pending.request_id}
     if decision.kind == "clarify":
-        return _confirmation(state, pending.query)
+        return _confirmation(state, pending.query, previous)
     store.clear_pending_target(thread, expected_request_id=pending.request_id)
     return _continue_diagnosis(state, previous)
 
@@ -179,43 +180,29 @@ async def chat_answer_node(state: AgentState, deps: SupervisorDeps) -> dict:
 
 @traceable(name="plan_node")
 async def plan_node(state: AgentState, deps: SupervisorDeps) -> dict:
-    """Wave 4 — Plan/Task 분해. Wave 2의 MCP Prompt가 표준 절차를 깔아준다.
+    """확정된 대상마다 조사 작업을 만든다. 비교 분석은 다음 gate가 결정한다.
 
-    resource와 마찬가지로 이름을 어느 서버가 들고 있는지 미리 가정하지 않고,
-    find_prompt()로 연결된 서버들을 먼저 조회해 찾은 뒤에만 get_prompt를 보낸다."""
+    대상과 분석 여부를 모두 코드가 정하므로 모델에 계획을 묻지 않는다."""
     targets = state["resolved_targets"]
-    if state.get("runbook_only"):
-        return {"tasks": [], "needs_analysis": False,
-                "events": state["events"] + [{"type": "PlanCreated", "task_count": 0, "targets": []}]}
-    if state.get("thread_id") is not None and getattr(deps, "session_store", None) is not None:
+    if (not state.get("runbook_only") and state.get("thread_id") is not None
+            and getattr(deps, "session_store", None) is not None):
         # 진단이 도중에 실패해도 '그 서비스'가 더 오래된 대상을 가리키지 않도록 확정 직후 저장한다.
         deps.session_store.set_last_diagnosis(
             state["thread_id"], targets, state.get("diagnosis_query", state["query"]))
-    prompt_server = await deps.mcp.find_prompt("incident_analysis_prompt")
-    procedure = await deps.mcp.get_prompt(
-        "incident_analysis_prompt",
-        {"system_name": targets[0], "symptom": state["query"]},
-        server=prompt_server,
-    )
-    result, usage = await deps.fast_llm.plan(state["query"], procedure)
-    # 백엔드의 정규화와 별개로 실행 경계에서도 사용자 확정 목록을 강제한다.
-    result = normalize_plan(result, targets)
-    event = {"type": "PlanCreated", "task_count": len(result["tasks"]),
-             "targets": targets}
-    return {"tasks": result["tasks"], "needs_analysis": result["needs_analysis"],
-            "cost_usd": _cost(state, usage), "events": state["events"] + [event]}
+    tasks = research_tasks(targets)
+    return {"tasks": tasks, "needs_analysis": False, "events": state["events"] + [
+        {"type": "PlanCreated", "task_count": len(tasks), "targets": targets}]}
 
 
 @traceable(name="gate_node")
 async def gate_node(state: AgentState, deps: SupervisorDeps) -> dict:
-    """사용자의 명시적 비교 요청으로 분석 계획을 정규화한다. 관측 수는 수집 후 검사한다."""
+    """사용자가 명시적으로 비교를 요청한 때만 분석 작업을 한 번 넣는다. 관측 수는 수집 후 검사한다."""
     tasks = state["tasks"]
     requested = comparison_requested(state.get("own_query", state["query"]), KNOWN_SYSTEMS)
     kept = [t for t in tasks if t["agent"] != "analysis"]
     analysis_tasks = [t for t in tasks if t["agent"] == "analysis"]
     removed = len(analysis_tasks) - (1 if requested and analysis_tasks else 0)
     if requested:
-        # 모델이 필요한 작업을 빠뜨리거나 중복 생성해도 정확히 한 번 실행한다.
         kept.append({**(analysis_tasks[0] if analysis_tasks else {"id": "task-analysis"}),
                      "agent": "analysis", "kind": "pattern-analysis", "status": "pending"})
     event = {"type": "GateApplied", "removed_analysis_tasks": removed}

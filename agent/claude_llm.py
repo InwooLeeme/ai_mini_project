@@ -1,6 +1,6 @@
 """LLM_BACKEND=claude — 실제 Claude API 백엔드 (openai_llm/ollama_llm과 동일 인터페이스).
 
-fast(기본 claude-haiku-5-5)는 분류·계획·단순 대화, quality(기본 claude-sonnet-5-6)는
+fast(기본 claude-haiku-5-5)는 분류·분석·단순 대화, quality(기본 claude-sonnet-5-6)는
 최종 답변 작성 전담이다. 원격 API이므로 요청마다 Claude Console 조직의 크레딧을 쓴다.
 
 OpenAI 백엔드와 다른 점:
@@ -22,8 +22,8 @@ from langsmith import get_current_run_tree, traceable
 
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
 from .llm_http import post_with_retry, shared_client, sse_data
-from .llm_roles import (PLAN_SCHEMA, PLAN_SYSTEM, ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt,
-                        parse_plan, parse_route, plan_user, rendered_prompt, token_usage)
+from .llm_roles import (ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt, parse_route,
+                        rendered_prompt, token_usage)
 from .writer import build_writer_prompt
 
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
@@ -157,18 +157,12 @@ class ClaudeLLM:
 
 
 class ClaudeFastLLM(ClaudeLLM):
-    """분류·계획·단순 대화 전담 (저비용 모델, 기본 claude-haiku-5-5)."""
+    """분류·분석·단순 대화 전담 (저비용 모델, 기본 claude-haiku-5-5)."""
 
     @traceable(run_type="llm", name="claude_fast.route")
     async def route(self, query: str) -> tuple[dict, dict]:
         content, usage = await self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA)
         return parse_route(content, query), usage
-
-    @traceable(run_type="llm", name="claude_fast.plan")
-    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
-        content, usage = await self._chat(PLAN_SYSTEM, plan_user(query, procedure_prompt),
-                                          schema=PLAN_SCHEMA)
-        return parse_plan(content, query), usage
 
     @traceable(run_type="llm", name="claude_fast.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:

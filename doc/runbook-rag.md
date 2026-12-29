@@ -53,8 +53,7 @@
 규칙이므로 모든 자연어 표현을 이해하는 분류기는 아니며, 지원 표현을 늘릴 때
 허용·생략 사례를 함께 테스트해야 한다.
 
-계획 모델이 analysis 작업을 빠뜨려도 명시적 요청이면 하나를 만들고, 중복은
-하나로 정규화한다. 관측 수가 부족하면 `AnalysisSkipped`에 사유를 남기며,
+명시적 비교 요청일 때만 코드가 analysis 작업을 하나 만든다. 관측 수가 부족하면 `AnalysisSkipped`에 사유를 남기며,
 실행하지 않은 분석 결과를 수집 사실에 추가하지 않는다.
 
 분석은 모니터링만 사용하므로 RAG의 문서 선택을 기다릴 필요가 없다.
@@ -269,7 +268,10 @@ gpt-4o-mini는 10회 모두 `network-timeout`만 골랐다. 그룹 중 하나라
 ## 실행 조건
 
 추가 Python 패키지는 없다. 기존 `httpx`로 로컬 Ollama API를 사용한다.
-Ollama를 실행한 뒤 다음 모델이 필요하다.
+`RAG_BACKEND=claude`(`LLM_BACKEND=claude`의 기본값)는 Ollama 없이 동작한다. 임베딩 순위를 매기지 않고
+전체 런북을 선택 모델에 넘기며, 이때 후보의 점수는 유사도가 아니다.
+
+그 외에는 Ollama를 실행한 뒤 다음 모델이 필요하다.
 
 ```bash
 ollama pull embeddinggemma:300m

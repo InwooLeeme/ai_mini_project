@@ -1,6 +1,6 @@
 """LLM_BACKEND=openai — 실제 OpenAI API 백엔드 (fake_llm/ollama_llm과 동일 인터페이스).
 
-Wave 10a 구도를 실제 상용 API로: fast(기본 gpt-4o-mini)는 분류·계획·단순 대화,
+Wave 10a 구도를 실제 상용 API로: fast(기본 gpt-4o-mini)는 분류·분석·단순 대화,
 quality(기본 gpt-4o)는 최종 답변 작성 전담. ollama_llm.py와 마찬가지로 실모델이라
 결정론은 아니다 — gate(W6)·replan(W7)·validator(W8)가 연출이 아니라 실제 방어선으로
 동작한다. Ollama와 달리 실제 과금이 발생하는 원격 API이므로, 이 백엔드로 실행하면
@@ -25,8 +25,7 @@ import httpx
 from langsmith import get_current_run_tree, traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
 from .llm_http import post_with_retry, shared_client, sse_data
-from .llm_roles import (PLAN_SYSTEM, ROUTE_SYSTEM, build_chat_prompt, parse_plan, parse_route,
-                        plan_user, rendered_prompt, token_usage)
+from .llm_roles import ROUTE_SYSTEM, build_chat_prompt, parse_route, rendered_prompt, token_usage
 from .writer import build_writer_prompt
 
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
@@ -36,11 +35,6 @@ OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 ROUTE_INSTRUCTIONS = (
     'JSON 객체로만 응답하라. 스키마: '
     '{"route": "chat" 또는 "incident", "needs_analysis": true 또는 false}'
-)
-
-PLAN_INSTRUCTIONS = (
-    'JSON 객체로만 응답하라. 스키마: {"needs_analysis": boolean, '
-    '"tasks": [{"agent": "research"|"analysis", "target": string(선택)}]}'
 )
 
 
@@ -181,18 +175,12 @@ class OpenAILLM:
 
 
 class OpenAIFastLLM(OpenAILLM):
-    """분류·계획·단순 대화 전담 (저비용 모델, 기본 gpt-4o-mini)."""
+    """분류·분석·단순 대화 전담 (저비용 모델, 기본 gpt-4o-mini)."""
 
     @traceable(run_type="llm", name="openai_fast.route")
     async def route(self, query: str) -> tuple[dict, dict]:
         content, usage = await self._chat(ROUTE_SYSTEM + " " + ROUTE_INSTRUCTIONS, query, json_mode=True)
         return parse_route(content, query), usage
-
-    @traceable(run_type="llm", name="openai_fast.plan")
-    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
-        content, usage = await self._chat(PLAN_SYSTEM + " " + PLAN_INSTRUCTIONS,
-                                    plan_user(query, procedure_prompt), json_mode=True)
-        return parse_plan(content, query), usage
 
     @traceable(run_type="llm", name="openai_fast.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:

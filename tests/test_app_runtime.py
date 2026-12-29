@@ -13,7 +13,7 @@ from agent.session_store import SqliteSessionStore
 
 
 class StubMCP:
-    """외부 프로세스 대신 수명 기록과 계획용 프롬프트를 제공한다."""
+    """외부 프로세스 대신 수명만 기록한다. 계획 단계는 MCP를 호출하지 않는다."""
 
     def __init__(self, *, stop_error=False):
         self.lifecycle = []
@@ -26,15 +26,6 @@ class StubMCP:
         self.lifecycle.append(("stop", asyncio.current_task()))
         if self.stop_error:
             raise RuntimeError("종료 실패")
-
-    async def find_prompt(self, name):
-        assert name == "incident_analysis_prompt"
-        return "ops"
-
-    async def get_prompt(self, name, arguments, server):
-        assert name == "incident_analysis_prompt"
-        assert server == "ops"
-        return "상태를 조회하고 표준 절차에 따라 진단하세요."
 
 
 def fake_llms():

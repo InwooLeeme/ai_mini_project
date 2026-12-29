@@ -291,9 +291,43 @@ class OpenAIModels:
         return parse_selection(choice["message"]["content"], usage)
 
 
+class ClaudeModels:
+    """임베딩 없이 전체 런북을 Claude에 보여 주고 근거를 고르게 한다. API 크레딧을 쓴다.
+
+    Claude API에는 임베딩이 없다. 런북이 몇 개뿐이라 전부 넘겨도 되므로 로컬 모델 없이 쓸 수 있다.
+    문서가 많아지면 입력 토큰이 그만큼 늘어나므로 임베딩을 쓰는 백엔드로 바꿔야 한다.
+    """
+    embedding_model = None
+    top_k = None
+
+    def __init__(self):
+        self.selection_model = os.getenv("RAG_CLAUDE_SELECTION_MODEL") or "claude-haiku-5-5"
+
+    async def embed(self, texts):
+        """모든 문서에 같은 점수를 줘 순위를 매기지 않는다. 유사도로 해석하면 안 된다."""
+        return [[1.0]] * len(texts)
+
+    @traceable(name="runbook_rag.select", run_type="llm")
+    async def select(self, query, observations, documents):
+        from .claude_llm import ClaudeLLM
+        content, usage = await ClaudeLLM(self.selection_model, 0)._chat(
+            SELECTOR_SYSTEM, selection_payload(query, observations, documents),
+            schema=selection_schema(documents))
+        return parse_selection(content, {"selector_model": self.selection_model,
+                                         "selector_total_tokens": usage["tokens"]})
+
+
+def rag_backend():
+    """비워 두면 ollama. 답변에 Claude를 쓰면 추가 준비 없이 켜지도록 런북 선택도 Claude로 한다."""
+    return os.getenv("RAG_BACKEND") or (
+        "claude" if os.getenv("LLM_BACKEND") == "claude" else "ollama")
+
+
 def build_models():
-    """RAG_BACKEND=ollama(기본) | openai."""
-    backend = os.getenv("RAG_BACKEND") or "ollama"
+    """RAG_BACKEND=ollama | openai | claude."""
+    backend = rag_backend()
+    if backend == "claude":
+        return ClaudeModels()
     if backend == "ollama":
         return OllamaModels()
     if backend == "openai":
@@ -305,7 +339,7 @@ class RunbookRetriever:
     """청크 벡터 검색 → 문서 중복 제거 → 근거 선택 → 원문 컨텍스트 반환."""
     @classmethod
     async def create(cls, documents, embeddings: Embeddings, selector: EvidenceSelector,
-                     *, explicit_title_selection: bool = True):
+                     *, explicit_title_selection: bool = True, top_k: int | None = 3):
         """작은 코퍼스는 서버 시작 시 한 번 색인한다."""
         if not documents or len({d.document_id for d in documents}) != len(documents):
             raise ValueError("비어 있거나 중복된 런북 코퍼스")
@@ -313,6 +347,7 @@ class RunbookRetriever:
         self.documents = {d.document_id: d for d in documents}
         self.embeddings, self.selector = embeddings, selector
         self.explicit_title_selection = explicit_title_selection
+        self.top_k = top_k  # None이면 순위로 거르지 않고 모든 문서를 후보로 쓴다.
         self.chunks = [c for d in documents for c in chunk_document(d)]
         inputs = [f"title: {c.text.splitlines()[0]} | text: {c.text}" for c in self.chunks]
         vectors = await embeddings.embed(inputs)
@@ -321,8 +356,8 @@ class RunbookRetriever:
         self.vectors = [normalize(v) for v in vectors]
         if len({len(v) for v in self.vectors}) != 1:
             raise ValueError("색인 임베딩 차원 불일치")
-        self.metadata = {"chunk_count": len(self.chunks), "top_k_documents_per_system": 3,
-                         "candidate_policy": "per_system_top3_union",
+        self.metadata = {"chunk_count": len(self.chunks), "top_k_documents_per_system": top_k,
+                         "candidate_policy": "all_documents" if top_k is None else f"per_system_top{top_k}_union",
                          "context": "selected_full_document", "cache": "startup_memory_index"}
         return self
 
@@ -387,7 +422,7 @@ class RunbookRetriever:
                 score = sum(x*y for x, y in zip(vector, embedding))
                 system_scores[chunk.document_id] = max(system_scores.get(chunk.document_id, -1), score)
             system_ranked = sorted(
-                system_scores, key=lambda doc_id: (-system_scores[doc_id], doc_id))[:3]
+                system_scores, key=lambda doc_id: (-system_scores[doc_id], doc_id))[:self.top_k]
             candidate_ids.update(system_ranked)
             group_candidates.append(system_ranked)
             # 후보 편입 근거는 추적 정보에만 남기고 선택 모델의 입력에는 추가하지 않는다.
@@ -463,9 +498,9 @@ async def build_retriever(mcp):
             raise ValueError("색인 대상 런북을 MCP에서 찾지 못했습니다")
         documents.append(Document(path.stem, uri, text))
     models = build_models()
-    retriever = await RunbookRetriever.create(documents, models, models)
+    retriever = await RunbookRetriever.create(documents, models, models, top_k=getattr(models, "top_k", 3))
     retriever.metadata.update(
-        rag_backend=os.getenv("RAG_BACKEND") or "ollama",
+        rag_backend=rag_backend(),
         embedding_model=models.embedding_model, selection_model=models.selection_model,
         selection_format="compact_reason_code_v1",
         source_sha256={d.document_id: hashlib.sha256(d.text.encode()).hexdigest() for d in documents})

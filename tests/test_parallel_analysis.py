@@ -82,15 +82,6 @@ def make_deps(analyze, retrieve, written):
         async def route(self, query):
             return {"route": "incident", "needs_analysis": True}, {"usd": 0.1}
 
-        async def plan(self, query, procedure):
-            return {"needs_analysis": True, "tasks": [
-                {"id": "a", "agent": "research", "kind": "monitoring",
-                 "target": "payments-service", "status": "pending"},
-                {"id": "b", "agent": "research", "kind": "monitoring",
-                 "target": "cache-service", "status": "pending"},
-                {"id": "analysis", "agent": "analysis", "status": "pending"},
-            ]}, {"usd": 0.2}
-
     fast = Fast("test", 0)
     fast.analyze = analyze
 
@@ -109,17 +100,11 @@ def make_deps(analyze, retrieve, written):
             names = ", ".join(c["data"]["system_name"] for c in collected if c["source"] == "monitoring")
             return f"1) {names}의 모니터링과 런북을 확인했습니다. 2) 공통 원인은 가설입니다. 3) 추가 근거를 확인하세요.", {"usd": 0.8}
 
-    async def find_prompt(name):
-        return "ops"
-
-    async def get_prompt(*args, **kwargs):
-        return "관측을 확인하세요"
-
     from agent.validation import AnswerValidator
     return SimpleNamespace(
         answer_validator=AnswerValidator(fast),
         fast_llm=fast, quality_llm=Writer(), evidence_collector=Collector(),
-        mcp=SimpleNamespace(find_prompt=find_prompt, get_prompt=get_prompt),
+        mcp=None,
         runbook_retriever=SimpleNamespace(search=retrieve),
     )
 
@@ -149,7 +134,7 @@ def test_rag_and_analysis_overlap_and_merge_without_duplicates_or_lost_cost():
         graph = build_graph(make_deps(analyze, retrieve, written))
         result = await asyncio.wait_for(graph.ainvoke({
             "query": COMPARISON, "events": [], "cost_usd": 0.0}), 2)
-        assert result["cost_usd"] == 1.5
+        assert result["cost_usd"] == 1.3
         assert [c["source"] for c in written[0]] == ["monitoring", "monitoring", "runbook", "analysis"]
         types = [e["type"] for e in result["events"]]
         assert types.count("TaskCompleted") == 2
@@ -170,7 +155,7 @@ def test_simple_lookup_uses_rag_without_analysis_call_or_analysis_cost():
         written = []
         result = await build_graph(make_deps(analyze, retrieve, written)).ainvoke({
             "query": LOOKUP, "events": [], "cost_usd": 0.0})
-        assert result["cost_usd"] == 1.1
+        assert result["cost_usd"] == 0.9
         assert all(c["source"] != "analysis" for c in written[0])
         assert any(e["type"] == "AnalysisSkipped" for e in result["events"])
 

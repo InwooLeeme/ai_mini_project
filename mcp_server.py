@@ -32,7 +32,7 @@ class SystemStatus(BaseModel):
 @mcp.tool()
 def get_monitoring_status(system_name: str) -> SystemStatus:
     """고정 샘플의 모니터링 수치를 조회합니다. last_checked는 실제 조회 시각입니다."""
-    monitoring_data = json.loads((DATA_DIR / "monitoring.json").read_text())
+    monitoring_data = json.loads((DATA_DIR / "monitoring.json").read_text(encoding="utf-8"))
     if system_name not in monitoring_data:
         return SystemStatus(
             system_name=system_name, status="unknown",
@@ -57,7 +57,7 @@ def get_incident_runbook(incident_type: str) -> str:
     runbook_path = DATA_DIR / "runbooks" / f"{incident_type}.md"
     if not runbook_path.exists():
         return f"# Runbook Not Found\n\nNo runbook for incident type: {incident_type}"
-    return runbook_path.read_text()
+    return runbook_path.read_text(encoding="utf-8")
 
 
 @mcp.prompt()

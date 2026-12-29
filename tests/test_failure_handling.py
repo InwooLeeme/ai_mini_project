@@ -68,9 +68,9 @@ def test_retries_stop_and_timeouts_are_not_repeated():
 
 
 @pytest.mark.parametrize("model,method,args", [
-    (OpenAIFastLLM, "route", ("CPU",)), (OpenAIFastLLM, "plan", ("CPU", "절차")),
+    (OpenAIFastLLM, "route", ("CPU",)),
     (OpenAIFastLLM, "chat", ("안녕", [])), (OpenAIQualityLLM, "write", ("CPU", [], 1, None)),
-    (OllamaFastLLM, "route", ("CPU",)), (OllamaFastLLM, "plan", ("CPU", "절차"))])
+    (OllamaFastLLM, "route", ("CPU",))])
 def test_model_calls_do_not_block_the_event_loop(monkeypatch, model, method, args):
     async def exercise():
         entered, release = asyncio.Event(), asyncio.Event()

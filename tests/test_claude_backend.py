@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
-from agent import runtime
+from agent import rag, runtime
 from agent.claude_llm import ClaudeFastLLM, ClaudeLLM, ClaudeQualityLLM, claude_schema
 from agent.session_store import SqliteSessionStore
 from agent.validation import REVIEW_SCHEMA
@@ -167,7 +167,7 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
         keys = body["output_config"]["format"]["schema"]["properties"]
         return httpx.Response(200, json=message(
             '{"route":"incident","needs_analysis":false}' if "route" in keys
-            else '{"needs_analysis":false,"tasks":[]}' if "tasks" in keys else review_reply()))
+            else review_reply()))
     requests = respond(reply)
     fixture_app, _, _ = make_test_app()
     app = server.create_app(runtime_factory=partial(
@@ -179,4 +179,34 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
         assert client.get("/health").json()["quality_llm"] == "claude:claude-sonnet-5-6"
     assert [e["delta"] for e in items if e["type"] == "AnswerToken"] == [draft[:10], draft[10:]]
     assert items[-1] == {"type": "FinalAnswer", "reply": draft, "validation_status": "passed"}
-    assert len(requests) == 4
+    assert len(requests) == 3
+
+
+def test_runbooks_are_selected_from_all_documents_without_embeddings(monkeypatch, respond):
+    monkeypatch.setenv("LLM_BACKEND", "claude")
+    monkeypatch.delenv("RAG_BACKEND", raising=False)
+    models = rag.build_models()
+    assert isinstance(models, rag.ClaudeModels)
+    documents = [rag.Document(name, f"runbook://{name}", f"# {name}\n1. 확인") for name in "abcde"]
+    requests = respond(lambda body: httpx.Response(200, json=message(json.dumps(
+        {"answerable": True, "document_ids": ["e"], "reason_code": "supported"}))))
+
+    async def exercise():
+        retriever = await rag.RunbookRetriever.create(documents, models, models, top_k=models.top_k)
+        assert requests == []  # 색인에는 모델을 호출하지 않는다.
+        assert retriever.metadata["candidate_policy"] == "all_documents"
+        return await retriever.search("디스크 가득 참", [])
+    result = asyncio.run(exercise())
+    assert [d.document_id for d in result.documents] == ["e"]
+    assert result.usage["selector_total_tokens"] == 120
+    body = json.loads(requests[0].content)
+    assert body["model"] == "claude-haiku-5-5"
+    assert len(json.loads(body["messages"][0]["content"])["candidates"]) == 5
+
+
+@pytest.mark.parametrize("llm,configured,expected", [
+    ("claude", "ollama", "ollama"), ("openai", "", "ollama"), ("claude", "", "claude")])
+def test_explicit_rag_backend_wins(monkeypatch, llm, configured, expected):
+    monkeypatch.setenv("LLM_BACKEND", llm)
+    monkeypatch.setenv("RAG_BACKEND", configured)
+    assert rag.rag_backend() == expected

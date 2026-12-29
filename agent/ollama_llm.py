@@ -1,6 +1,6 @@
 """LLM_BACKEND=ollama — 로컬 Ollama 실모델 백엔드 (fake_llm과 동일 인터페이스).
 
-Wave 10a 구도를 실물로: fast(기본 qwen3:0.6b)는 분류·계획·단순 대화, quality(기본
+Wave 10a 구도를 실물로: fast(기본 qwen3:0.6b)는 분류·분석·단순 대화, quality(기본
 qwen3:8b)는 최종 답변 작성 전담. Ollama의 구조화 출력(format=<JSON Schema>)과
 temperature=0으로 변동을 줄이지만 실모델이므로 결정론은 아니다 — 그래서 gate(W6)·
 replan(W7)·validator(W8)가 연출이 아니라 실제 방어선으로 동작한다.
@@ -16,8 +16,8 @@ import httpx
 from langsmith import traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
 from .llm_http import post_with_retry
-from .llm_roles import (PLAN_SCHEMA, PLAN_SYSTEM, ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt,
-                        parse_plan, parse_route, plan_user, rendered_prompt, token_usage)
+from .llm_roles import (ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt, parse_route,
+                        rendered_prompt, token_usage)
 from .writer import build_writer_prompt
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
@@ -48,8 +48,8 @@ class OllamaLLM:
 
     async def _chat_stream(self, system: str, user: str, on_token=None) -> tuple[str, dict]:
         """사용자 대면 텍스트(최종 답변류) 전용 — Ollama NDJSON 스트림을 토큰 단위로
-        받아 on_token(조각)을 즉시 호출해 SSE로 실시간 중계할 수 있게 한다. 분류/계획
-        등 JSON 스키마 출력(route/plan)은 _chat을 쓰고, 분석은 비차단 실행을 위해
+        받아 on_token(조각)을 즉시 호출해 SSE로 실시간 중계할 수 있게 한다. 분류
+        등 JSON 스키마 출력(route)은 _chat을 쓰고, 분석은 비차단 실행을 위해
         콜백 없이 이 메서드에서 완성된 내용을 받는다."""
         payload = {
             "model": self.model,
@@ -95,18 +95,13 @@ class OllamaLLM:
 
 
 class OllamaFastLLM(OllamaLLM):
-    """분류·계획·단순 대화 전담 (저사양 소형 모델)."""
+    """분류·분석·단순 대화 전담 (저사양 소형 모델)."""
 
     @traceable(run_type="llm", name="ollama_fast.route")
     async def route(self, query: str) -> tuple[dict, dict]:
         # Ollama는 format=<JSON Schema>로 스키마 자체를 강제한다.
         content, usage = await self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA)
         return parse_route(content, query), usage
-
-    @traceable(run_type="llm", name="ollama_fast.plan")
-    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]:
-        content, usage = await self._chat(PLAN_SYSTEM, plan_user(query, procedure_prompt), schema=PLAN_SCHEMA)
-        return parse_plan(content, query), usage
 
     @traceable(run_type="llm", name="ollama_fast.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:
