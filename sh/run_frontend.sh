@@ -21,6 +21,7 @@
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source sh/_process.sh
 
 # 이 머신은 plain python3/python이 alias로 다른 경로를 가리켜 venv를 무시하는
 # 경우가 있어, 이 프로젝트 전용 .venv가 있으면 PATH 맨 앞에 명시적으로 꽂아둔다.
@@ -37,22 +38,20 @@ if ! curl -s --max-time 2 http://127.0.0.1:8100/health >/dev/null 2>&1; then
 fi
 
 # ── 1) 이전 실행 정리 ──────────────────────────────────────────────────
-lsof -ti:8600 | xargs kill -9 2>/dev/null || true
+free_port 8600 web_demo_server.py
 
+SERVER_PID=""
 cleanup() {
     echo
     echo "프론트엔드(web_demo_server.py)를 종료합니다..."
-    lsof -ti:8600 | xargs kill -9 2>/dev/null || true
+    [ -n "$SERVER_PID" ] && stop_process "$SERVER_PID"
 }
 trap cleanup EXIT
 
 # ── 2) web_demo_server.py 기동 (백그라운드로 띄운 뒤 준비될 때까지 대기) ─
 python3 web_demo_server.py &
 SERVER_PID=$!
-for _ in $(seq 1 40); do
-    curl -s http://127.0.0.1:8600/health >/dev/null 2>&1 && break
-    sleep 0.5
-done
+wait_until_ready "$SERVER_PID" http://127.0.0.1:8600/health
 
 cat <<EOF
 

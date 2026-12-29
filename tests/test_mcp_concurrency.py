@@ -201,9 +201,12 @@ class RequestLifetimeTests(unittest.IsolatedAsyncioTestCase):
         try:
             async with asyncio.timeout(1):
                 # 등록까지 걸리는 루프 횟수는 traceable 래퍼와 실행 환경에 따라 달라진다.
-                while queued not in client._active_requests:
+                # 래퍼가 내부 태스크를 따로 만들기도 하므로 태스크 종류 대신 등록된 수를 본다.
+                while len(client._active_requests) < 2:
                     await asyncio.sleep(0)
                 await client.stop()
+                # Python 3.13 이하의 래퍼는 내부 태스크를 기다리므로 취소가 한 박자 늦게 전달된다.
+                await asyncio.gather(task, queued, return_exceptions=True)
             self.assertTrue(task.cancelled())
             self.assertTrue(queued.cancelled())
             self.assertEqual(client.sessions, {})

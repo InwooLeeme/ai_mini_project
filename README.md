@@ -66,7 +66,7 @@ prepare_request → route ─┬─ chat_answer                      (일반 대
 
 ### 요구 사항
 
-- Python 3.11 이상 (CI 기준 3.14)
+- Python 3.11 이상 (CI에서 3.11~3.14 검사)
 - [Ollama](https://ollama.com) — `LLM_BACKEND=ollama` 또는 `RAG_BACKEND=ollama`를 사용할 때
 - OpenAI API 키 — `openai` 백엔드를 사용할 때 (**과금**)
 - LangSmith API 키 — 추적을 기록할 때 (선택)

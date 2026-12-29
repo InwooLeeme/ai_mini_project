@@ -13,6 +13,7 @@
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source sh/_process.sh
 
 # 이 머신은 plain python3/python이 alias로 다른 경로를 가리켜 venv를 무시하는
 # 경우가 있어, 이 프로젝트 전용 .venv가 있으면 PATH 맨 앞에 명시적으로 꽂아둔다.
@@ -67,17 +68,18 @@ for m in "${MODELS[@]}"; do
 done
 
 # ── 2) 이전 실행 정리 ──────────────────────────────────────────────────
-lsof -ti:8100 | xargs kill -9 2>/dev/null || true
+free_port 8100 server.py
 # 대화 이력(session.db)은 재시작해도 유지한다. --reset을 주면 지우고 새로 시작한다.
 if [ "${1:-}" = "--reset" ]; then
     rm -f session.db
     echo "session.db를 지웠습니다 (--reset)."
 fi
 
+SERVER_PID=""
 cleanup() {
     echo
     echo "에이전트를 종료합니다..."
-    lsof -ti:8100 | xargs kill -9 2>/dev/null || true
+    [ -n "$SERVER_PID" ] && stop_process "$SERVER_PID"
     [ -n "$STARTED_OLLAMA" ] && kill "$STARTED_OLLAMA" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -85,13 +87,10 @@ trap cleanup EXIT
 # ── 3) 서버 기동 (백그라운드로 띄운 뒤 준비될 때까지 대기) ─────────────
 LLM_BACKEND=ollama SUPERVISOR_VERSION=v2 python3 server.py &
 SERVER_PID=$!
-for _ in $(seq 1 40); do
-    curl -s http://127.0.0.1:8100/health >/dev/null 2>&1 && break
-    sleep 0.5
-done
+wait_until_ready "$SERVER_PID" http://127.0.0.1:8100/health
 
 echo
-curl -s http://127.0.0.1:8100/health | python3 -m json.tool --no-ensure-ascii
+curl -s http://127.0.0.1:8100/health | python3 -m json.tool --no-ensure-ascii || true
 
 cat <<EOF
 

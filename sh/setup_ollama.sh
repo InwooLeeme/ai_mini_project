@@ -19,6 +19,7 @@
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source sh/_process.sh
 
 FAST_MODEL="${OLLAMA_FAST_MODEL:-qwen3:0.6b}"
 QUALITY_MODEL="${OLLAMA_QUALITY_MODEL:-qwen3:8b}"
@@ -35,35 +36,31 @@ command -v ollama >/dev/null 2>&1 \
 
 echo "대상 모델: ${MODELS[*]}"
 
-# ── 1) 기존 ollama serve 내리기 ─────────────────────────────────────────
-if curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-    echo "기존 ollama serve가 떠 있어 종료합니다..."
-    lsof -ti:11434 | xargs kill -9 2>/dev/null || true
-    for _ in $(seq 1 20); do
-        curl -s --max-time 1 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 || break
-        sleep 0.5
-    done
-fi
-
-# ── 2) 모델 확인/구성을 위해 ollama serve 임시 기동 ─────────────────────
-echo "모델 확인을 위해 ollama serve를 임시로 띄웁니다..."
-nohup ollama serve > /tmp/all_total_vue_ollama_setup.log 2>&1 &
-
+# ── 1) ollama serve 준비 — 떠 있으면 그대로 쓰고, 없을 때만 임시로 띄운다 ──
+ready() { curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; }
+STARTED_OLLAMA=""
 cleanup() {
+    [ -n "$STARTED_OLLAMA" ] || return 0
     echo
     echo "임시로 띄운 ollama serve를 종료합니다..."
-    lsof -ti:11434 | xargs kill -9 2>/dev/null || true
+    stop_process "$STARTED_OLLAMA"
 }
 trap cleanup EXIT
 
-for _ in $(seq 1 30); do
-    curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
-    sleep 0.5
-done
-curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 \
-    || { echo "ERROR: ollama serve 기동 실패"; exit 1; }
+if ready; then
+    echo "실행 중인 ollama serve를 그대로 사용합니다."
+else
+    echo "모델 확인을 위해 ollama serve를 임시로 띄웁니다..."
+    nohup ollama serve > /tmp/all_total_vue_ollama_setup.log 2>&1 &
+    STARTED_OLLAMA=$!
+    for _ in $(seq 1 30); do
+        ready && break
+        sleep 0.5
+    done
+fi
+ready || { echo "ERROR: ollama serve 기동 실패"; exit 1; }
 
-# ── 3) 기존 모델 삭제 (OLLAMA_FORCE_REFRESH=1일 때만) ────────────────────
+# ── 2) 기존 모델 삭제 (OLLAMA_FORCE_REFRESH=1일 때만) ────────────────────
 if [ "$FORCE_REFRESH" = "1" ]; then
     for m in "${MODELS[@]}"; do
         if ollama list | grep "^${m}" >/dev/null; then
@@ -73,7 +70,7 @@ if [ "$FORCE_REFRESH" = "1" ]; then
     done
 fi
 
-# ── 4) 없는 모델만 pull (이미 있으면 재사용하고 건너뜀) ───────────────────
+# ── 3) 없는 모델만 pull (이미 있으면 재사용하고 건너뜀) ───────────────────
 for m in "${MODELS[@]}"; do
     if ollama list | grep "^${m}" >/dev/null; then
         echo "이미 받아져 있어 재사용: $m"
