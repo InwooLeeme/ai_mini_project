@@ -33,7 +33,7 @@
 ## 주요 기능
 
 - **대상 시스템 확인** — 요청에서 진단 대상을 식별하고, 모호하면 조사 전에 사용자에게 확인합니다. "그 서비스"처럼 이어 물으면 직전 진단 대상을 다시 조사합니다.
-- **MCP 기반 근거 수집** — 별도 프로세스의 MCP 서버에서 모니터링(Tool)·런북(Resource)·진단 절차(Prompt)를 조회합니다.
+- **MCP 기반 근거 수집** — 별도 프로세스의 MCP 서버에서 모니터링(Tool)·런북(Resource)을 조회합니다.
 - **런북 RAG** — 질문과 관측을 임베딩해 시스템별로 런북 후보를 찾고, 선택 모델이 근거 여부를 판정합니다.
 - **답변 검증·재작성** — 초안을 관측·런북과 대조해 반려 시 피드백으로 재작성하고, 끝내 검증되지 않으면 확인된 관측만 안내합니다.
 - **교체 가능한 모델 백엔드** — `fake`(결정론) / `ollama`(로컬) / `openai`(API)를 환경 변수로 전환합니다.
@@ -111,7 +111,7 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
 | `SUPERVISOR_VERSION` | `v2` | `v1`이면 검증·RAG 없는 legacy 선형 파이프라인 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
-| `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·계획 / Writer 모델 |
+| `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·일반 대화·비교 분석 / Writer 모델 |
 | `OPENAI_VALIDATOR_MODEL` | `gpt-4o` | 답변 검증 모델 (Writer와 별도 설정) |
 | `OLLAMA_FAST_MODEL` / `OLLAMA_QUALITY_MODEL` | `qwen3:0.6b` / `qwen3:8b` | 로컬 백엔드 모델 |
 | `OLLAMA_VALIDATOR_MODEL` | `qwen3:8b` | 로컬 답변 검증 모델 (Writer와 별도 설정) |
@@ -158,6 +158,7 @@ git config core.hooksPath .githooks
 ├── mcp_server.py             # MCP 서버 "ops" — 모니터링·런북·진단 프롬프트
 ├── mcp_server_docs.py        # MCP 서버 "docs" — 멀티 서버 탐색 확인용 decoy
 ├── web_chat.html             # Vue 3 채팅 화면 (빌드 단계 없음)
+├── vendor/                   # 채팅 화면 라이브러리 (CDN 불필요)
 ├── web_demo_server.py        # 채팅 화면 서빙 + API 프록시 (:8600)
 ├── agent/
 │   ├── graph.py              # v2 LangGraph 노드·엣지

@@ -9,17 +9,14 @@ import re
 from collections.abc import Callable
 from typing import Protocol
 
-from .targets import KNOWN_SYSTEMS, normalize_plan, resolve_targets
-
 OnToken = Callable[[str], None] | None
 
 
 class FastModel(Protocol):
-    """분류·계획·분석·단순 대화 전담 (저비용 모델)."""
+    """분류·분석·단순 대화 전담 (저비용 모델)."""
     name: str
 
     async def route(self, query: str) -> tuple[dict, dict]: ...
-    async def plan(self, query: str, procedure_prompt: str) -> tuple[dict, dict]: ...
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]: ...
     async def chat(self, query: str, history: list[dict],
                    on_token: OnToken = None) -> tuple[str, dict]: ...
@@ -54,33 +51,6 @@ ROUTE_SCHEMA = {
     "required": ["route", "needs_analysis"],
 }
 
-PLAN_SYSTEM = ("당신은 ICT 운영 Supervisor의 planning 노드다. 표준 진단 절차에 따라 "
-               "실행 계획(tasks)을 JSON으로 세워라. "
-               "사용자 요청에 등장한 시스템마다 agent=research task를 하나씩 세워라 "
-               f"(알려진 시스템: {', '.join(sorted(KNOWN_SYSTEMS))} — 특정 시스템이 "
-               "언급되지 않았으면 조사 대상을 임의로 만들지 마라). "
-               "패턴 분석이 꼭 필요하다고 판단되면 agent=analysis task를 추가해도 된다.")
-
-PLAN_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "needs_analysis": {"type": "boolean"},
-        "tasks": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "agent": {"type": "string",
-                              "enum": ["research", "analysis"]},
-                    "target": {"type": "string"},
-                },
-                "required": ["agent"],
-            },
-        },
-    },
-    "required": ["needs_analysis", "tasks"],
-}
-
 CHAT_SYSTEM = ("당신은 간결한 한국어 비서다. 한두 문장으로 답하라. "
                "대화 이력에서 사용자가 밝힌 이름이 있으면 정확히 기억해 답하라.")
 
@@ -99,20 +69,6 @@ def parse_route(content: str, query: str) -> dict:
         # 구조화 출력이 형식만 보장하거나 붕괴해도 코드 레벨 fallback으로 분류한다 (W6 정신).
         return {"route": "incident" if is_incident(query) else "chat",
                 "needs_analysis": False}
-
-
-def plan_user(query: str, procedure_prompt: str) -> str:
-    return f"## 표준 절차\n{procedure_prompt}\n\n## 사용자 요청\n{query}"
-
-
-def parse_plan(content: str, query: str) -> dict:
-    """형식이 지켜져도 내용은 흔들릴 수 있으므로(대상 시스템 오타, task 누락/중복)
-    실행 가능한 형태로 보정한다."""
-    try:
-        raw = json.loads(content)
-    except json.JSONDecodeError:
-        raw = {"needs_analysis": False, "tasks": []}
-    return normalize_plan(raw, resolve_targets(query).targets)
 
 
 def build_chat_prompt(query: str, history: list[dict]) -> tuple[str, str]:

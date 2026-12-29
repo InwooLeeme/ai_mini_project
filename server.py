@@ -28,6 +28,7 @@ from agent.mcp_errors import MCPCallError
 from agent.request_guard import reject_cross_site
 from agent.runtime import AgentRuntime, create_runtime
 from agent.supervisor_v1 import run_v1
+from agent.targets import KNOWN_SYSTEMS, confirmation_suggestions
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -110,7 +111,8 @@ async def _handle_chat(app: FastAPI, message: str, thread_id: str) -> tuple[dict
     else:
         result = await run_v1(deps, message, thread_id, history)   # Wave 14
     deps.session_store.append(thread_id, "user", message)
-    deps.session_store.append(thread_id, "assistant", result["final"])
+    deps.session_store.append(
+        thread_id, "assistant", result["final"], result.get("validation_status"))
     rt = get_current_run_tree()
     return result, (str(rt.id) if rt else None)
 
@@ -142,7 +144,15 @@ async def chat(req: ChatRequest, request: Request):
 @router.get("/history")
 async def history(request: Request, thread_id: str = "default"):
     """채팅 화면이 새로고침·재시작 뒤 이전 대화를 다시 그릴 수 있게 저장된 이력을 돌려준다."""
-    return {"messages": request.app.state.deps.session_store.load(thread_id)}
+    store = request.app.state.deps.session_store
+    result = {"messages": store.transcript(thread_id)}
+    if pending := store.pending_target(thread_id):
+        # 대상 확인을 기다리는 중이면 선택 버튼도 다시 그릴 수 있어야 한다.
+        previous = store.last_diagnosis(thread_id)
+        result["confirmation"] = {
+            "choices": sorted(KNOWN_SYSTEMS),
+            "suggestions": confirmation_suggestions(pending.query, previous.targets if previous else ())}
+    return result
 
 
 @router.get("/threads")
@@ -199,7 +209,7 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
                 answer['validation_status'] = validation_status
             yield f"data: {json.dumps(answer, ensure_ascii=False)}\n\n"
             deps.session_store.append(thread_id, "user", message)
-            deps.session_store.append(thread_id, "assistant", final)
+            deps.session_store.append(thread_id, "assistant", final, validation_status)
 
     async def guarded():
         try:

@@ -1,7 +1,4 @@
 """대상이 확정되기 전에는 조사하지 않고, 확정 후 원래 증상을 이어서 진단한다."""
-import asyncio
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -71,17 +68,9 @@ def test_unknown_original_name_does_not_override_explicit_correction():
         assert "CPU 급증" in result["reply"]
 
 
-def test_confirmed_multiple_targets_override_incomplete_or_unrequested_model_plan():
+def test_plan_covers_exactly_the_confirmed_targets():
     app, _, _ = make_test_app()
     with TestClient(app) as client:
-        async def incomplete_plan(*args):
-            return {
-                "needs_analysis": False,
-                "tasks": [{"id": "wrong", "agent": "research", "kind": "monitoring",
-                           "target": "auth-service", "status": "pending"}],
-            }, {"usd": 0.0}
-
-        app.state.deps.fast_llm.plan = incomplete_plan
         result = send(client, "gateway-service와 log-service 장애 진단")
         assert monitored(result) == ["gateway-service", "log-service"]
         plan = next(e for e in result["events"] if e["type"] == "PlanCreated")
@@ -165,12 +154,10 @@ def test_confirmation_never_calls_downstream_dependencies():
     app, _, _ = make_test_app()
 
     def forbidden(*args, **kwargs):
-        pytest.fail("대상 확인 전에 계획·MCP·RAG·답변 작성을 실행했습니다")
+        pytest.fail("대상 확인 전에 조사·RAG·답변 작성을 실행했습니다")
 
     with TestClient(app) as client:
         deps = app.state.deps
-        deps.fast_llm.plan = forbidden
-        deps.mcp.find_prompt = forbidden
         deps.evidence_collector.collect = forbidden
         deps.quality_llm.write = forbidden
         from types import SimpleNamespace
@@ -213,25 +200,3 @@ def test_pure_runbook_request_does_not_require_a_system_or_monitor():
         assert not monitored(result)
         assert not any(e["type"] == "TargetConfirmationRequired" for e in result["events"])
         assert "runbook://cpu-spike" in result["reply"]
-
-
-@pytest.mark.parametrize("backend", ["openai", "ollama", "fake"])
-def test_planners_do_not_invent_targets_or_drop_explicit_targets(backend):
-    from agent.fake_llm import FastLLM
-    from agent.openai_llm import OpenAIFastLLM
-    from agent.ollama_llm import OllamaFastLLM
-
-    cls = {"openai": OpenAIFastLLM, "ollama": OllamaFastLLM, "fake": FastLLM}[backend]
-    llm = cls("test", 0)
-
-    async def chat(*args, **kwargs):
-        return json.dumps({"tasks": [{"agent": "research", "target": "auth-service"}]}), {"usd": 0}
-
-    llm._chat = chat
-    for question, expected in [
-        ("CPU 급증 진단", []),
-        ("payments-service-old 장애 진단", []),
-        ("gateway-service와 log-service 장애 진단", ["gateway-service", "log-service"]),
-    ]:
-        result, _ = asyncio.run(llm.plan(question, "표준 절차"))
-        assert [t["target"] for t in result["tasks"] if t["agent"] == "research"] == expected

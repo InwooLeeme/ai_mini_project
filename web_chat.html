@@ -316,9 +316,9 @@
   </div>
 </div>
 
-<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-<script src="https://unpkg.com/marked@12.0.2/marked.min.js"></script>
-<script src="https://unpkg.com/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
 <script>
 const { createApp, ref, reactive, nextTick, watch } = Vue;
 
@@ -349,7 +349,6 @@ const STEP_LABELS = {
   TargetConfirmationCancelled: () => '대상 시스템 확인 취소',
   PreviousTargetReused: e => `이전 진단 대상 이어받음 (시스템: ${e.targets.join(', ')})`,
   PlanCreated: e => `계획 수립: 할 일 ${e.task_count}가지${e.targets?.length ? ` (시스템: ${e.targets.join(', ')})` : ''}`,
-  GateApplied: e => e.removed_analysis_tasks ? `불필요한 작업 ${e.removed_analysis_tasks}건 제거` : null,
   TaskCompleted: e => (e.source === 'monitoring'
       ? `모니터링 지표 확인 (시스템: ${e.target})`
       : `대응 매뉴얼(runbook) 조회 (장애유형: ${e.target})`) + (e.retries ? ' (재시도 성공)' : ''),
@@ -362,6 +361,10 @@ const STEP_LABELS = {
   Validation: e => e.status === 'limited' ? '내용 검증 미완료 → 확인된 관측만 안내' : e.verdict === '합격' ? '검수 통과' : '검수 반려 → 다시 작성',
   Finalize: () => '최종 답변 완성',
 };
+
+// 실시간 답변과 새로고침 뒤 복원한 답변에 같은 검증 표시를 쓴다.
+const FINAL_LABELS = { limited: '제한된 답변 · 원인과 조치 미확정', passed: '검증 완료' };
+const targetChoices = c => [...new Set([...(c.suggestions || []), ...c.choices])];
 
 createApp({
   setup() {
@@ -394,13 +397,18 @@ createApp({
       backend.value = { state: 'offline', text: '서버 연결 안 됨' };
     });
 
-    // 서버에 저장된 이 thread의 이전 대화를 다시 그린다. 진행 단계·검증 표시는 저장되지 않아 말풍선만 복원된다.
+    // 서버에 저장된 이 thread의 이전 대화를 다시 그린다. 진행 단계는 저장되지 않아 복원하지 않는다.
     function loadHistory() {
       const historyThread = thread;
       fetch(`/history?thread_id=${encodeURIComponent(historyThread)}`).then(r => r.json()).then(h => {
         // 불러오는 사이 새 질문을 보냈거나 다른 대화로 바꿨으면 화면을 덮어쓰지 않는다
         if (log.value.length || thread !== historyThread) return;
-        log.value = h.messages.map(m => ({ id: nextId++, kind: m.role === 'user' ? 'user' : 'agent', text: m.content }));
+        log.value = h.messages.map(m => ({
+          id: nextId++, kind: m.role === 'user' ? 'user' : 'agent', text: m.content,
+          validationStatus: m.validation_status, validationLabel: FINAL_LABELS[m.validation_status] || '',
+        }));
+        const last = log.value.at(-1);
+        if (h.confirmation && last?.kind === 'agent') last.choices = targetChoices(h.confirmation);
         scrollToBottom();
       }).catch(() => {});
     }
@@ -494,7 +502,7 @@ createApp({
         try { e = JSON.parse(event.data); } catch { return; }
 
         if (e.type === 'TargetConfirmationRequired') {
-          choices = [...new Set([...(e.suggestions || []), ...e.choices])];
+          choices = targetChoices(e);
         }
         if (e.type === 'AnswerToken' || e.type === 'FinalAnswer') stepsItem.answering = true;
         if (e.type === 'AnswerToken') {
@@ -537,8 +545,7 @@ createApp({
           dropPendingDelta();
           streamItem.text = e.reply;   // 토큰 합산 결과와 서버의 최종 텍스트를 일치시킨다
           streamItem.streaming = false;
-          streamItem.validationLabel = e.validation_status === 'limited' ? '제한된 답변 · 원인과 조치 미확정'
-            : e.validation_status === 'passed' ? '검증 완료' : '';
+          streamItem.validationLabel = FINAL_LABELS[e.validation_status] || '';
           streamItem.validationStatus = e.validation_status;
           streamItem.choices = choices;
           streamItem = null;

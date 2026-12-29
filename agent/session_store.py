@@ -32,7 +32,7 @@ class SqliteSessionStore:
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS messages ("
-            " thread_id TEXT, role TEXT, content TEXT, created TEXT)"
+            " thread_id TEXT, role TEXT, content TEXT, created TEXT, validation_status TEXT)"
         )
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS last_diagnoses ("
@@ -45,6 +45,9 @@ class SqliteSessionStore:
                 "CREATE TABLE IF NOT EXISTS pending_targets ("
                 " thread_id TEXT PRIMARY KEY, query TEXT NOT NULL, request_id TEXT NOT NULL)"
             )
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(messages)")}
+            if "validation_status" not in columns:
+                self.conn.execute("ALTER TABLE messages ADD COLUMN validation_status TEXT")
             columns = {row[1] for row in self.conn.execute("PRAGMA table_info(pending_targets)")}
             if "request_id" not in columns:
                 self.conn.execute("ALTER TABLE pending_targets ADD COLUMN request_id TEXT")
@@ -64,10 +67,21 @@ class SqliteSessionStore:
         ).fetchall()
         return [{"role": r, "content": c} for r, c in rows]
 
-    def append(self, thread_id: str, role: str, content: str) -> None:
+    def transcript(self, thread_id: str) -> list[dict]:
+        """화면 복원용 이력. 모델 입력인 load()와 달리 답변의 검증 상태를 포함한다."""
+        rows = self.conn.execute(
+            "SELECT role, content, validation_status FROM messages WHERE thread_id=? ORDER BY rowid",
+            (thread_id,),
+        ).fetchall()
+        return [{"role": r, "content": c, **({"validation_status": v} if v else {})}
+                for r, c, v in rows]
+
+    def append(self, thread_id: str, role: str, content: str,
+               validation_status: str | None = None) -> None:
         self.conn.execute(
-            "INSERT INTO messages VALUES (?,?,?,?)",
-            (thread_id, role, content, datetime.now().isoformat()),
+            "INSERT INTO messages (thread_id, role, content, created, validation_status)"
+            " VALUES (?,?,?,?,?)",
+            (thread_id, role, content, datetime.now().isoformat(), validation_status),
         )
         self.conn.commit()
 

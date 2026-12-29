@@ -116,6 +116,13 @@ def resolve_followup(query: str, previous: tuple[str, ...]) -> TargetResolution 
     return None
 
 
+def confirmation_suggestions(query: str, previous: tuple[str, ...]) -> list[str]:
+    """확인이 필요한 질문에 추천할 시스템. 화면을 새로고침해도 같은 추천을 다시 만들 수 있다."""
+    resolved = resolve_targets(query)
+    followup = resolve_followup(query, previous) if previous else None
+    return list(resolved.suggestions or (followup.suggestions if followup else ()))
+
+
 def confirmed_query(query: str, targets: tuple[str, ...]) -> str:
     """원문에 오타·지시 표현이 있어도 확정한 목록을 모델이 알 수 있게 덧붙인다."""
     return query + "\n확정된 조사 대상: " + ", ".join(targets)
@@ -191,17 +198,10 @@ def is_runbook_request(query: str, titles: tuple[str, ...]) -> bool:
     return False
 
 
-def normalize_plan(raw: dict, targets: tuple[str, ...] | list[str]) -> dict:
-    """모델이 대상을 추가·누락해도 확정된 대상마다 정확히 하나의 조사 작업을 만든다."""
-    raw = raw if isinstance(raw, dict) else {}
-    tasks = [
+def research_tasks(targets: tuple[str, ...] | list[str]) -> list[dict]:
+    """확정된 대상마다 정확히 하나의 조사 작업을 만든다."""
+    return [
         {"id": f"task-{i}", "agent": "research", "kind": "monitoring",
          "target": target, "status": "pending"}
         for i, target in enumerate(dict.fromkeys(targets))
     ]
-    proposed = raw.get("tasks", [])
-    if isinstance(proposed, list) and any(
-            isinstance(t, dict) and t.get("agent") == "analysis" for t in proposed):
-        tasks.append({"id": "task-analysis", "agent": "analysis",
-                      "kind": "pattern-analysis", "status": "pending"})
-    return {"tasks": tasks, "needs_analysis": bool(raw.get("needs_analysis", False))}
