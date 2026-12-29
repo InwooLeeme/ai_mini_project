@@ -36,8 +36,8 @@
 - **MCP 기반 근거 수집** — 별도 프로세스의 MCP 서버에서 모니터링(Tool)·런북(Resource)을 조회합니다.
 - **런북 RAG** — 질문과 관측을 임베딩해 시스템별로 런북 후보를 찾고, 선택 모델이 근거 여부를 판정합니다.
 - **답변 검증·재작성** — 초안을 관측·런북과 대조해 반려 시 피드백으로 재작성하고, 끝내 검증되지 않으면 확인된 관측만 안내합니다.
-- **교체 가능한 모델 백엔드** — `fake`(결정론) / `ollama`(로컬) / `openai`(API)를 환경 변수로 전환합니다.
-- **스트리밍·세션** — SSE로 노드별 진행 상황과 답변 토큰을 전송하고(OpenAI·Ollama), 화면에서 중단하면 진행 중인 모델 호출도 취소합니다. SQLite에 대화 이력을 저장해 재시작 후에도 유지합니다.
+- **교체 가능한 모델 백엔드** — `fake`(결정론) / `ollama`(로컬) / `openai`·`claude`(API)를 환경 변수로 전환합니다.
+- **스트리밍·세션** — SSE로 노드별 진행 상황과 답변 토큰을 전송하고(OpenAI·Claude·Ollama), 화면에서 중단하면 진행 중인 모델 호출도 취소합니다. SQLite에 대화 이력을 저장해 재시작 후에도 유지합니다.
 
 ## 아키텍처
 
@@ -47,7 +47,7 @@ flowchart LR
     API --> Graph["agent/graph.py<br/>LangGraph v2"]
     Graph --> MCP["mcp_server.py<br/>(stdio MCP)"]
     Graph --> RAG["agent/rag.py<br/>런북 검색·선택"]
-    Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai"]
+    Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai · claude"]
     Graph --> DB[("session.db")]
     Graph -.-> LS["LangSmith"]
 ```
@@ -69,6 +69,7 @@ prepare_request → route ─┬─ chat_answer                      (일반 대
 - Python 3.11 이상 (CI에서 3.11~3.14 검사)
 - [Ollama](https://ollama.com) — `LLM_BACKEND=ollama` 또는 `RAG_BACKEND=ollama`를 사용할 때
 - OpenAI API 키 — `openai` 백엔드를 사용할 때 (**과금**)
+- Claude API 키 — `claude` 백엔드를 사용할 때 (**크레딧 사용**, 런북 검색용 Ollama도 필요)
 - LangSmith API 키 — 추적을 기록할 때 (선택)
 
 ### 설치
@@ -91,6 +92,7 @@ bash sh/setup_ollama.sh             # qwen3:0.6b / qwen3:8b / embeddinggemma:300
 | 모델 없이 서버 기동 | `bash sh/run_agent_fake.sh` | 외부 서비스 불필요, 정해진 응답 |
 | 로컬 모델로 서버 기동 | `bash sh/run_agent_ollma.sh` | 비용 없음 |
 | OpenAI로 서버 기동 | `bash sh/run_agent_openai.sh` | LLM·RAG 모두 OpenAI, **과금** (실행 전 확인) |
+| Claude로 서버 기동 | `bash sh/run_agent_claude.sh` | 답변은 Claude, 런북 검색은 로컬 Ollama, **크레딧 사용** (실행 전 확인) |
 | 웹 채팅 화면 | `bash sh/run_frontend.sh` | 서버 기동 후 `http://localhost:8600` |
 
 서버가 뜨면 다음과 같이 호출합니다.
@@ -106,13 +108,16 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` |
+| `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` / `claude` |
 | `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai`. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
 | `SUPERVISOR_VERSION` | `v2` | `v1`이면 검증·RAG 없는 legacy 선형 파이프라인 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
 | `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·일반 대화·비교 분석 / Writer 모델 |
 | `OPENAI_VALIDATOR_MODEL` | `gpt-4o` | 답변 검증 모델 (Writer와 별도 설정) |
+| `ANTHROPIC_API_KEY` | — | Claude 백엔드 사용 시 필수 |
+| `CLAUDE_FAST_MODEL` / `CLAUDE_QUALITY_MODEL` | `claude-haiku-5-5` / `claude-sonnet-5-6` | 라우팅·계획 / Writer 모델 |
+| `CLAUDE_VALIDATOR_MODEL` | `claude-sonnet-5-6` | 답변 검증 모델 (Writer와 별도 설정) |
 | `OLLAMA_FAST_MODEL` / `OLLAMA_QUALITY_MODEL` | `qwen3:0.6b` / `qwen3:8b` | 로컬 백엔드 모델 |
 | `OLLAMA_VALIDATOR_MODEL` | `qwen3:8b` | 로컬 답변 검증 모델 (Writer와 별도 설정) |
 | `RAG_EMBEDDING_MODEL` / `RAG_SELECTION_MODEL` | `embeddinggemma:300m` / `qwen3:8b` | Ollama RAG 모델 |
@@ -130,7 +135,7 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 | `GET` | `/chat/stream` | SSE로 노드 이벤트를 전송하고 최종 답변 후 `[DONE]` |
 
 처리에 실패하면 `/chat`은 503(모델·모니터링 연결 실패) 또는 500과 `detail` 안내를, `/chat/stream`은 `Error` 이벤트를 반환하며 질문은 이력에 남습니다.
-모델 호출의 429·5xx·연결 끊김은 최대 3회 시도합니다(Ollama의 토큰 스트리밍 호출 제외, OpenAI 스트리밍은 첫 응답을 받기 전까지만). 런북 검색만 실패하면 확인된 관측으로 답합니다.
+모델 호출의 429·5xx·연결 끊김은 최대 3회 시도합니다(Ollama의 토큰 스트리밍 호출 제외, OpenAI·Claude 스트리밍은 첫 응답을 받기 전까지만). 런북 검색만 실패하면 확인된 관측으로 답합니다.
 
 ## 테스트
 
@@ -169,7 +174,7 @@ git config core.hooksPath .githooks
 │   ├── writer.py             # 답변 초안 생성
 │   ├── validation.py         # 답변 내용 검증
 │   ├── mcp_client.py         # 다중 MCP 세션 클라이언트
-│   ├── *_llm.py              # fake / ollama / openai 백엔드
+│   ├── *_llm.py              # fake / ollama / openai / claude 백엔드
 │   └── session_store.py      # SQLite 세션 저장소
 ├── data/                     # 모니터링 데이터, 런북 6종
 ├── tests/                    # 오프라인 자동화 테스트
