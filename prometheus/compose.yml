@@ -37,6 +37,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # 채점할 때 이전 장애의 기록을 지우는 데 쓴다. 포트는 이 PC에서만 열린다.
+      - --web.enable-admin-api
     volumes:
       - ./config:/etc/prometheus:ro
       # 이름이 없으면 내릴 때마다 이전 데이터가 이름 없는 볼륨으로 쌓인다.

@@ -62,7 +62,10 @@ async def _get(client: httpx.AsyncClient, path: str, **params) -> dict:
 
 
 def summarize_history(metric: str, samples: list[tuple[float, float]], now: float) -> dict | None:
-    """최근 값들에서 5분 전 값과, 기준을 넘은 상태가 지금까지 끊기지 않고 이어진 시간을 구한다."""
+    """최근 값들에서 5분 전 값과, 기준을 넘은 상태가 지금까지 끊기지 않고 이어진 시간을 구한다.
+
+    지금은 내려왔어도 구간 안에서 기준을 넘은 적이 있으면 최고값과 마지막으로 넘은 때를 남긴다.
+    """
     samples = [(at, value) for at, value in samples if math.isfinite(value)]
     if not samples or now - samples[-1][0] > 2 * STEP_SECONDS:
         return None  # 최근 값이 없으면 과거 기록으로 현재를 설명하지 않는다.
@@ -74,11 +77,14 @@ def summarize_history(metric: str, samples: list[tuple[float, float]], now: floa
             break
         since = previous = at
     earlier = [value for at, value in samples if abs(now - 300 - at) <= STEP_SECONDS]
+    exceeded = [(at, value) for at, value in samples if exceeds(value, threshold)]
     return {"metric": metric, "current": round(samples[-1][1], digits),
             "five_minutes_ago": round(earlier[-1], digits) if earlier else None, "threshold": threshold,
             "above_threshold_minutes": 0.0 if since is None else round((now - since) / 60, 1),
             "since_window_start": since is not None and since == samples[0][0]
-            and now - since >= WINDOW_MINUTES * 60 - 2 * STEP_SECONDS}
+            and now - since >= WINDOW_MINUTES * 60 - 2 * STEP_SECONDS,
+            "peak": round(max(value for _, value in exceeded), digits) if exceeded else None,
+            "last_exceeded_minutes_ago": round((now - exceeded[-1][0]) / 60, 1) if exceeded else None}
 
 
 async def _history(client: httpx.AsyncClient, system: str, now: float) -> list[dict]:

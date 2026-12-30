@@ -167,7 +167,9 @@ def _monitoring_status(value, system_name):
     history = value.pop("history", None) or []
     valid = valid and isinstance(history, list) and all(isinstance(item, dict) and isinstance(item.get("metric"), str) and all(
         isinstance(item.get(key), Real) and math.isfinite(item[key]) and item[key] >= 0
-        for key in ("current", "threshold", "above_threshold_minutes")) for item in history)
+        for key in ("current", "threshold", "above_threshold_minutes")) and all(
+        item.get(key) is None or (isinstance(item[key], Real) and math.isfinite(item[key]) and item[key] >= 0)
+        for key in ("peak", "last_exceeded_minutes_ago")) for item in history)
     dependencies = value.pop("dependencies", None) or []
     valid = valid and isinstance(dependencies, list)
     for item in dependencies if valid else []:

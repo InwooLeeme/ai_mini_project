@@ -30,7 +30,7 @@ docker compose -f prometheus/compose.yml down            # 종료 (수집한 기
 MONITORING_BACKEND=prometheus
 ```
 
-장애를 켜고 1분쯤 뒤에 질문하면 그 순간의 수치와 최근 15분의 기록으로 답합니다. 기록에서는 5분 전 값과, 런북의 조치 기준(CPU·메모리 90%, p95 지연 1초)을 넘은 상태가 끊기지 않고 이어진 시간을 씁니다. CPU와 지연은 30초 평균이라 지속 시간이 실제보다 30초쯤 짧게 나옵니다. payments-service를 물으면 그 서비스가 호출하는 cache-service의 상태와 기다린 시간도 함께 조회합니다. Prometheus가 꺼져 있으면 예제 값으로 대신하지 않고 연결하지 못했다고 안내합니다.
+장애를 켜고 1분쯤 뒤에 질문하면 그 순간의 수치와 최근 15분의 기록으로 답합니다. 기록에서는 5분 전 값과, 런북의 조치 기준(CPU·메모리 90%, p95 지연 1초)을 넘은 상태가 끊기지 않고 이어진 시간을 씁니다. 지금은 내려왔어도 15분 안에 기준을 넘었다면 최고값과 마지막으로 넘은 때를 알려 줍니다. CPU와 지연은 30초 평균이라 지속 시간이 실제보다 30초쯤 짧게 나옵니다. payments-service를 물으면 그 서비스가 호출하는 cache-service의 상태와 기다린 시간도 함께 조회합니다. Prometheus가 꺼져 있으면 예제 값으로 대신하지 않고 연결하지 못했다고 안내합니다.
 
 ## 장애
 
@@ -56,8 +56,9 @@ python prometheus/fault.py stop                           # 모든 장애 끄기
 
 ```bash
 python -m evaluation.fault_diagnosis                   # 예상 시간과 비용만 확인
-python -m evaluation.fault_diagnosis --run             # 8건, 약 50분
-python -m evaluation.fault_diagnosis --run --group new --repeats 3 # 새 상황만 12건, 약 72분
+python -m evaluation.fault_diagnosis --run             # 8건, 약 52분
+python -m evaluation.fault_diagnosis --run --group new --repeats 3 # 새 상황만 12건, 약 78분
+python -m evaluation.fault_diagnosis --run --only cache-down,cpu-spike
 ```
 
 | 상황 | 묻는 시스템 | 정답 원인 | 맞는 첫 조치 |
@@ -78,7 +79,7 @@ python -m evaluation.fault_diagnosis --run --group new --repeats 3 # 새 상황�
 - 질문에는 증상을 넣지 않습니다. 들은 증상을 원인이라고 되풀이하는 것을 막기 위해서입니다.
 - 답변은 정답을 모르는 모델이 현재 상태, 원인, 시스템별 첫 조치로 요약하고, 정답과의 비교는 코드가 합니다.
 - 원인을 하나라도 빠뜨리거나 더 지목하면 틀린 것으로 봅니다. 원인이 아닌 시스템을 재시작하거나 증설하라고 해도 조치가 틀린 것입니다.
-- 이전 장애의 기록이 섞이지 않도록 장애를 끈 뒤 6분이 지나야 다음 질문을 합니다.
+- 이전 장애의 기록이 섞이지 않도록, 상황이 바뀔 때마다 1분을 기다린 뒤 **Prometheus에 쌓인 기록을 지우고** 5분 이상 새로 쌓습니다. 이전 그래프도 함께 지워집니다.
 - 실행 중에는 PC가 절전 모드로 들어가지 않게 하고, 다른 장애를 켜지 마세요.
 
 ## 그래프

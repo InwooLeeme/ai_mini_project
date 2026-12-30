@@ -378,13 +378,17 @@ async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
     그대로 노출)."""
     attempt = state.get("validation_attempts", 0) + 1
     writer = get_stream_writer()
-    if "retrieval" in state and not state["retrieval"]["document_ids"]:
-        # 미조회는 생성 모델이 빈 근거를 임의 조치로 채우지 못하도록 명시적으로 처리한다.
-        failed = state["retrieval"].get("reason") == "retrieval_failed"
+    no_runbook = "retrieval" in state and not state["retrieval"]["document_ids"]
+    failed = no_runbook and state["retrieval"].get("reason") == "retrieval_failed"
+    # 이상이 관측됐으면 런북이 없어도 관측으로 원인을 진단한다. 조치 절차가 없다는 것은 작성 지시와 검증이 다룬다.
+    abnormal = any(c["source"] == "monitoring" and c["data"]["status"] in ("degraded", "down")
+                   for c in state.get("collected", []))
+    if no_runbook and (failed or not abnormal):
+        # 관측도 절차도 없으면 생성 모델이 빈 근거를 임의 조치로 채우지 못하도록 고정된 문구로 답한다.
         healthy = None if failed else healthy_answer(state.get("collected", []), state.get("resolved_targets", []))
         if healthy:
             draft = healthy
-        elif state["retrieval"].get("reason") == "retrieval_failed":
+        elif failed:
             draft = limited_answer(
                 state.get("collected", []), state.get("resolved_targets", []),
                 reason="런북 검색에 실패해 대응 절차를 확인하지 못했습니다. 원인과 조치를 확정하지 않습니다.")

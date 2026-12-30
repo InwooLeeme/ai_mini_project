@@ -4,7 +4,7 @@
 컨테이너와 server.py가 켜져 있어야 한다.
 
     python -m evaluation.fault_diagnosis                 # 계획과 예상 시간·비용만 확인
-    python -m evaluation.fault_diagnosis --run           # 모든 상황을 한 번씩 (약 50분, 비용 발생)
+    python -m evaluation.fault_diagnosis --run           # 모든 상황을 한 번씩 (약 52분, 비용 발생)
     python -m evaluation.fault_diagnosis --run --group new --repeats 3
 """
 import argparse
@@ -22,7 +22,10 @@ from prometheus import fault
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = "http://127.0.0.1:8100"
-QUARANTINE_SECONDS = 6 * 60  # 5분 전 값과 30초 평균에 이전 장애가 섞이지 않도록 장애를 끈 뒤 질문까지 두는 간격
+# 에이전트는 최근 15분의 기록을 본다. 이전 장애가 섞이지 않도록 끈 뒤 수치가 돌아오면 기록을 지우고, 5분 전 값이 다시 쌓인 뒤에 묻는다.
+SETTLE_SECONDS = 60
+BASELINE_SECONDS = 330
+SECONDS_PER_CASE = SETTLE_SECONDS + BASELINE_SECONDS
 USD_PER_CASE = 0.045
 
 
@@ -138,6 +141,17 @@ def stop_all_faults() -> None:
         fault.set_fault(name, False)
 
 
+def clear_history() -> None:
+    """Prometheus에 쌓인 기록을 지운다. 지운 뒤에 수집하는 값에는 영향이 없다."""
+    url = f"{fault.PROMETHEUS}/api/v1/admin/tsdb/delete_series?" + fault.urllib.parse.urlencode({"match[]": '{__name__=~".+"}'})
+    try:
+        with fault.urllib.request.urlopen(fault.urllib.request.Request(url, method="POST"), timeout=10):
+            pass
+    except urllib.error.HTTPError as error:
+        raise SystemExit("Prometheus 기록을 지울 수 없습니다. 컨테이너를 새 설정으로 다시 만드세요: "
+                         "docker compose -f prometheus/compose.yml up -d --build --force-recreate") from error
+
+
 def ask_agent(text: str) -> dict:
     body = json.dumps({"message": text, "thread_id": f"eval-{time.time_ns()}"}).encode()
     call = fault.urllib.request.Request(f"{SERVER}/chat", data=body, headers={"Content-Type": "application/json"})
@@ -181,7 +195,9 @@ def run(repeats: int, max_usd: float, records: list[dict], scenarios=SCENARIOS) 
                 return f"비용이 한도 ${max_usd:g}에 도달했습니다"
             print(f"[{number}/{len(plan)}] {scenario.name}", flush=True)
             hold, recover = scenario.hold_minutes * 60, scenario.recover_minutes * 60
-            wait(QUARANTINE_SECONDS - hold - recover - (time.monotonic() - stopped_at), "이전 장애의 기록이 지나가기를 기다립니다")
+            wait(SETTLE_SECONDS - (time.monotonic() - stopped_at), "이전 장애에서 회복되기를 기다립니다")
+            clear_history()
+            wait(BASELINE_SECONDS - hold - recover, "평소 기록이 쌓이기를 기다립니다")
             for name in scenario.faults:
                 fault.set_fault(name, True, scenario.hold_minutes + 5)
             wait(hold, "장애를 켜고 기다립니다")
@@ -242,6 +258,7 @@ def main(argv=None) -> int:
     parser.add_argument("--run", action="store_true", help="장애를 일으키고 실제 모델을 호출한다 (비용 발생)")
     parser.add_argument("--group", choices=["all", "known", "new"], default="all",
                         help="known은 에이전트를 고칠 때 쓴 상황, new는 그 뒤에 더한 상황")
+    parser.add_argument("--only", help="쉼표로 구분한 상황 이름만 실행한다")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-usd", type=float, default=1.0, help="이 금액에 닿으면 다음 상황을 실행하지 않는다")
     args = parser.parse_args(argv)
@@ -249,9 +266,14 @@ def main(argv=None) -> int:
         parser.error("--repeats는 1 이상, --max-usd는 0보다 커야 합니다")
     sys.stdout.reconfigure(errors="replace")
     scenarios = tuple(s for s in SCENARIOS if args.group in ("all", s.group))
+    if args.only:
+        names = set(args.only.split(","))
+        if unknown := names - {s.name for s in scenarios}:
+            parser.error(f"없는 상황입니다: {', '.join(sorted(unknown))}")
+        scenarios = tuple(s for s in scenarios if s.name in names)
     count = len(scenarios) * args.repeats
     print(f"상황 {len(scenarios)}가지 × {args.repeats}회 = {count}건, "
-          f"약 {count * QUARANTINE_SECONDS / 60:.0f}분, 예상 비용 약 ${count * USD_PER_CASE:.2f}")
+          f"약 {count * SECONDS_PER_CASE / 60:.0f}분, 예상 비용 약 ${count * USD_PER_CASE:.2f}")
     if not args.run:
         print("실행하지 않았습니다. 시작하려면 --run을 붙이세요.")
         return 0
@@ -264,6 +286,8 @@ def main(argv=None) -> int:
         stopped = run(args.repeats, args.max_usd, records, scenarios)
     except KeyboardInterrupt:
         stopped = "사용자가 중단했습니다"
+    except SystemExit as error:
+        stopped = str(error)
     except Exception as error:  # 오래 걸리는 시험이므로 중간에 실패해도 그때까지의 결과를 남긴다.
         stopped = f"{type(error).__name__}: {error}"
     if stopped:

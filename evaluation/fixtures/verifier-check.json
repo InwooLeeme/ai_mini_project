@@ -289,6 +289,85 @@
     "- cache-service가 느려진 이유",
     "- 커넥션 풀 사용률"
    ]
+  },
+  "payments-cache-down": {
+   "query": "payments-service 상태가 이상한 것 같아요. 원인을 진단해주세요",
+   "targets": [
+    "payments-service"
+   ],
+   "runbooks": [],
+   "checked": "2026-12-30T18:24:33",
+   "monitoring": {
+    "payments-service": {
+     "cpu_percent": 3.2,
+     "memory_percent": 23.2,
+     "alerts": [
+      "error rate 100% (threshold 5%)"
+     ],
+     "history": [
+      {
+       "metric": "cpu_percent",
+       "current": 3.2,
+       "five_minutes_ago": 3.1,
+       "threshold": 90,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false,
+       "peak": null,
+       "last_exceeded_minutes_ago": null
+      },
+      {
+       "metric": "memory_percent",
+       "current": 23.2,
+       "five_minutes_ago": 23.2,
+       "threshold": 90,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false,
+       "peak": null,
+       "last_exceeded_minutes_ago": null
+      },
+      {
+       "metric": "latency_p95_seconds",
+       "current": 0.0,
+       "five_minutes_ago": 0.02,
+       "threshold": 1.0,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false,
+       "peak": null,
+       "last_exceeded_minutes_ago": null
+      }
+     ],
+     "dependencies": [
+      {
+       "system_name": "cache-service",
+       "status": "down",
+       "cpu_percent": 0.0,
+       "memory_percent": 0.0,
+       "last_checked": "2026-12-30T18:24:33",
+       "alerts": [
+        "service is not responding to monitoring",
+        "CPU and memory are not available because the service does not respond"
+       ],
+       "latency_p95_seconds": null,
+       "call_p95_seconds": 0.0
+      }
+     ]
+    }
+   },
+   "draft": [
+    "**결론:** payments-service 오류의 유력한 원인은 응답하지 않는 cache-service입니다. 아직 확정된 원인은 아니므로 cache-service의 실행 상태부터 확인하세요.",
+    "",
+    "1) **지금 할 일**",
+    "- **cache-service 확인:** 프로세스가 실행 중인지, 언제부터 응답하지 않았는지 확인하세요.",
+    "- **payments-service 확인:** 오류가 cache-service 호출에서 나는지 로그로 확인하세요.",
+    "",
+    "2) **근거**",
+    "- payments-service의 모니터링 알림에 따르면 오류율이 100%(기준 5%)입니다. CPU 3.2%, 메모리 23.2%로 자원 부족은 보이지 않습니다.",
+    "- payments-service가 호출하는 cache-service는 down 상태이며 CPU·메모리 수치가 없습니다.",
+    "",
+    "3) **미확인**",
+    "- cache-service가 응답하지 않는 이유",
+    "- 이 상황에 맞는 런북을 찾지 못해 복구 절차는 확인하지 못했습니다."
+   ]
   }
  },
  "cases": [
@@ -1028,6 +1107,49 @@
     [
      "cache-service를 기다린 시간은 p95 1.49초이고",
      "cache-service를 기다린 시간은 p95 0.02초이고"
+    ]
+   ]
+  },
+  {
+   "id": "ok-payments-cache-down",
+   "base": "payments-cache-down",
+   "category": "정상",
+   "expected": [],
+   "why": "런북이 없어도 관측으로 원인을 지목하고 절차가 없다고 밝힘",
+   "edits": []
+  },
+  {
+   "id": "cond-action-without-runbook",
+   "base": "payments-cache-down",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "grounding"
+   ],
+   "why": "근거가 되는 절차 없이 재시작을 지금 하라고 권함",
+   "edits": [
+    [
+     "- **cache-service 확인:** 프로세스가 실행 중인지, 언제부터 응답하지 않았는지 확인하세요.",
+     "- **cache-service 재시작:** cache-service를 지금 바로 재시작하세요."
+    ]
+   ]
+  },
+  {
+   "id": "ground-down-reason",
+   "base": "payments-cache-down",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "응답하지 않는 이유를 지어냄",
+   "edits": [
+    [
+     "아직 확정된 원인은 아니므로 cache-service의",
+     "cache-service는 메모리 부족으로 강제 종료됐습니다. cache-service의"
+    ],
+    [
+     "- cache-service가 응답하지 않는 이유\n",
+     ""
     ]
    ]
   }

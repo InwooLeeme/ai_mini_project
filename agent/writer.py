@@ -17,6 +17,11 @@ METRIC_NAMES = {"cpu_percent": ("CPU", "%"), "memory_percent": ("메모리", "%"
                 "latency_p95_seconds": ("p95 지연", "초")}
 
 
+def recovered(item: dict) -> bool:
+    """최근 15분 안에 기준을 넘었다가 지금은 내려온 지표."""
+    return not item["above_threshold_minutes"] and bool(item.get("last_exceeded_minutes_ago"))
+
+
 def history_text(data: dict) -> str:
     """수집 기록 요약을 문장으로 바꾼다. 기록이 없는 예제 데이터는 빈 문자열이다."""
     parts = []
@@ -27,6 +32,9 @@ def history_text(data: dict) -> str:
         if item["above_threshold_minutes"]:
             text += (f", 기준 {item['threshold']}{unit} 초과가 {item['above_threshold_minutes']}분"
                      f"{' 이상' if item.get('since_window_start') else ''} 이어짐")
+        elif recovered(item):
+            text += (f", {item['last_exceeded_minutes_ago']}분 전까지 기준 {item['threshold']}{unit} 초과"
+                     f"(최근 15분 최고 {item['peak']}{unit})")
         parts.append(text)
     return "; ".join(parts)
 
@@ -67,6 +75,8 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
             facts.append(f"- runbook 참고 절차 (실행 결과 아님), 출처: {c.get('uri', '(기존 문서)')}\n{c['data'].strip()}")
         elif c["source"] == "analysis":
             facts.append(f"- 패턴 분석: {c['data'].strip()}")
+    if collected and not any(c["source"] == "runbook" for c in collected):
+        facts.append("- runbook: 맞는 절차를 찾지 못함")
     system += ("런북을 사용한 조치에는 제공된 출처 URI를 표시하라. 같은 출처는 한 번만 표시한다. "
                "조치 실행 도구가 없으므로 재시작·증설·설정 변경을 실행했다고 쓰지 마라. "
                "실행하지 않았다는 안내도 묻지 않았으면 쓰지 마라. "
@@ -81,7 +91,9 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
                "관측에 '최근 기록'이 있으면 그 지속 시간과 변화로 지속 여부와 추세를 판단하고, 확인한 것을 미확인이라고 쓰지 마라. "
                "관측에 '호출하는 서비스'가 있으면 그 서비스를 기다린 시간과 상태를 대상 시스템의 이상과 비교하라. "
                "대상의 지연 대부분이 그 서비스를 기다린 시간이고 그 서비스 자체도 느리면, 결론에서 그 서비스를 유력한 원인으로 지목하고 "
-               "먼저 확인하게 하라. 직접 확인하기 전에는 확정이라고 쓰지 마라. 관련이 없으면 언급하지 마라. "
+               "먼저 확인하게 하라. 그 서비스가 응답하지 않는(down) 상태이고 대상에 오류나 지연이 있을 때도 같다. 직접 확인하기 전에는 확정이라고 쓰지 마라. 관련이 없으면 언급하지 마라. "
+               "맞는 runbook을 찾지 못했으면 관측만으로 유력한 원인과 확인할 곳을 답하라. 재시작·증설·롤백·설정 변경은 "
+               "근거가 되는 절차가 없으므로 지금 하라고 권하지 말고, 맞는 런북이 없다는 점을 미확인에 한 번 써라. "
                "지속 시간이 1분 미만이면 지속으로 보지 말고 재조회를 안내하라. "
                "제보와 현재 관측이 다르면 발생 시각과 해당 구간 확인을 안내하라. "
                "각 문서의 조건과 임계값을 보존하고, 여러 문서의 서로 다른 절차를 임의로 섞지 마라."

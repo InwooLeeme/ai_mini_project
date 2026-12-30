@@ -264,3 +264,61 @@ def test_dependency_must_follow_the_same_contract():
         with pytest.raises(MCPCallError):
             _monitoring_status({**status, "dependencies": [bad]}, "web-01")
     assert "dependencies" not in _monitoring_status({**status, "dependencies": []}, "web-01")
+
+
+def test_recent_spike_is_remembered_after_it_is_over():
+    result = summary(points(15, lambda ago: 100 if 270 <= ago <= 360 else 8.9))
+    assert (result["above_threshold_minutes"], result["peak"], result["last_exceeded_minutes_ago"]) == (0.0, 100, 4.5)
+    quiet = summary(points(15, lambda ago: 85))
+    assert quiet["peak"] is None and quiet["last_exceeded_minutes_ago"] is None
+
+
+def test_healthy_answer_mentions_a_recent_spike_without_advising_a_change():
+    collected = observed(8.9, 0.0, 100.0, status="healthy", alerts=())
+    collected[0]["data"]["history"][0] |= {"peak": 100.0, "last_exceeded_minutes_ago": 4.5}
+    answer = healthy_answer(collected, ["cache-service"])
+    assert "cache-service의 CPU가 4.5분 전까지 기준 90%를 넘었다가 내려왔습니다(최고 100.0%)" in answer
+    assert "조치는 없습니다" in answer and "증설" not in answer and "재시작" not in answer
+    assert rule_issues(answer, collected, ["cache-service"]) == []
+
+
+@pytest.mark.parametrize("claim,accepted", [("CPU는 최고 100.0%였습니다", True), ("CPU는 최고 97.0%였습니다", False),
+                                            ("현재 CPU 100.0%입니다", False)])
+def test_only_the_recorded_peak_can_be_quoted(claim, accepted):
+    collected = observed(8.9, 0.0, 8.8)
+    collected[0]["data"]["history"][0] |= {"peak": 100.0, "last_exceeded_minutes_ago": 7.0}
+    issues = rule_issues(f"1) cache-service의 {claim}. 배포 여부를 확인하세요. 원인은 아직 모릅니다.", collected, ["cache-service"])
+    assert ([issue.code for issue in issues] == []) is accepted
+
+
+def stopped_cache(prometheus):
+    prometheus(metrics(), [alert("error rate 100% (threshold 5%)", "payments-service")],
+               calls={"cache-service": "0.01"}, others={"cache-service": {"up": "0"}})
+    return [{"source": "monitoring", "data": fetch("payments-service")}]
+
+
+def write_without_runbook(collected, reason="missing_procedure"):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from agent.graph import write_node
+    asked = []
+
+    class Writer:
+        async def write(self, query, facts, attempt, feedback, on_token=None):
+            asked.append(build_writer_prompt(query, facts, feedback)[1])
+            return "모델이 쓴 진단", {"usd": 0.0}
+    state = {"query": "q", "collected": collected, "events": [], "resolved_targets": ["payments-service"],
+             "retrieval": {"document_ids": [], "reason": reason}}
+    with patch("agent.graph.get_stream_writer", return_value=lambda event: None):
+        return asyncio.run(write_node(state, SimpleNamespace(quality_llm=Writer()))), asked
+
+
+def test_observed_fault_is_diagnosed_even_without_a_runbook(prometheus):
+    result, [facts] = write_without_runbook(stopped_cache(prometheus))
+    assert result["draft"] == "모델이 쓴 진단" and "validation_status" not in result  # 검증을 거쳐야 한다.
+    assert "cache-service(상태=down)" in facts and "맞는 절차를 찾지 못함" in facts
+
+
+def test_stopped_dependency_is_not_hidden_when_the_answer_is_limited(prometheus):
+    result, asked = write_without_runbook(stopped_cache(prometheus), "retrieval_failed")
+    assert asked == [] and "cache-service(상태=down)" in result["draft"]
