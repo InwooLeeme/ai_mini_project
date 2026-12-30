@@ -1,0 +1,51 @@
+# 실행: docker compose -f prometheus/compose.yml up -d --build
+# 포트는 이 PC에서만 접속할 수 있게 127.0.0.1에 연다.
+name: incident-response
+
+# Docker는 로그 크기를 제한하지 않는 것이 기본이라 오래 켜 두면 디스크가 찬다.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 5m, max-file: "2"}
+
+x-service: &service
+  build: .
+  image: incident-response-service
+  mem_limit: 256m
+  memswap_limit: 256m
+  cpus: 0.5
+  logging: *logging
+  # 오류로 죽으면 다시 켜되, Docker Desktop을 켤 때마다 저절로 실행되지는 않게 한다.
+  restart: on-failure
+
+services:
+  cache-service:
+    <<: *service
+    environment:
+      SERVICE_NAME: cache-service
+    ports: ["127.0.0.1:9102:8000"]
+
+  payments-service:
+    <<: *service
+    environment:
+      SERVICE_NAME: payments-service
+      CACHE_URL: http://cache-service:8000
+    ports: ["127.0.0.1:9101:8000"]
+    depends_on: [cache-service]
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./config:/etc/prometheus:ro
+      # 이름이 없으면 내릴 때마다 이전 데이터가 이름 없는 볼륨으로 쌓인다.
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *logging
+    restart: on-failure
+
+volumes:
+  prometheus-data:
