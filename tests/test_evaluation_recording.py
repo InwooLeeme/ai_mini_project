@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 
 import httpx
@@ -7,7 +8,7 @@ import pytest
 from evaluation.recording_server import UsageRecorder, instrument_handler
 
 
-def test_sync_and_async_provider_usage_are_separated_from_request_content(tmp_path):
+def test_sync_and_async_provider_usage_are_separated_from_request_content(tmp_path, monkeypatch):
     recorder = UsageRecorder(tmp_path)
     token = recorder.current.set({"case_id": "C01", "turn": 1, "repetition": 1})
     try:
@@ -17,9 +18,14 @@ def test_sync_and_async_provider_usage_are_separated_from_request_content(tmp_pa
             return response
         wrapped = recorder.wrap_sync(post)
         assert wrapped("https://api.openai.com/v1/chat/completions", json={"model": "gpt-4o"}, headers={"Authorization": "secret"}) is response
-        async def apost(url, **kwargs):
-            return httpx.Response(200, json={"model": "qwen3:8b", "prompt_eval_count": 20, "eval_count": 3})
-        asyncio.run(recorder.wrap_async(apost)("http://localhost:11434/api/chat", json={"model": "qwen3:8b"}))
+        async def apost():
+            transport = httpx.MockTransport(lambda request: httpx.Response(
+                200, json={"model": "qwen3:8b", "prompt_eval_count": 20, "eval_count": 3}))
+            async with httpx.AsyncClient(transport=transport) as client:
+                await client.post("http://localhost:11434/api/chat", json={"model": "qwen3:8b"},
+                                  headers={"Authorization": "secret"})
+        monkeypatch.setattr(httpx.AsyncClient, "send", recorder.wrap_send(httpx.AsyncClient.send))
+        asyncio.run(apost())
     finally:
         recorder.current.reset(token)
     text = (tmp_path / "model-usage.jsonl").read_text()
@@ -95,3 +101,75 @@ def test_real_http_app_records_state_and_trace_without_external_provider(tmp_pat
     assert row["state"]["final"] == result.json()["reply"]
     assert row["source_run_id"] == result.json()["metadata"]["langsmith_run_id"]
     assert row["trace_elapsed_ms"] > 0
+
+
+OPENAI_STREAM = (b'data: {"model":"gpt-4o-2024","choices":[{"delta":{"content":"\xeb\x8b\xb5"}}]}\n\n'
+                 b'data: {"model":"gpt-4o-2024","choices":[],"usage":'
+                 b'{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\ndata: [DONE]\n\n')
+OLLAMA_STREAM = (b'{"model":"qwen3:8b","message":{"content":"\xeb\x8b\xb5"},"done":false}\n'
+                 b'{"model":"qwen3:8b","message":{"content":""},"done":true,"prompt_eval_count":10,"eval_count":2}\n')
+
+
+def write_answers(tmp_path, monkeypatch, backend, responses, *, on_token=lambda piece: None):
+    """실제 작성 모델 코드를 계측기 아래에서 실행하고 (답변 또는 예외, 기록)을 돌려준다."""
+    from agent import llm_http
+    from agent.ollama_llm import OllamaQualityLLM
+    from agent.openai_llm import OpenAIQualityLLM
+    recorder, original = UsageRecorder(tmp_path), httpx.AsyncClient
+    monkeypatch.setattr(original, "send", recorder.wrap_send(original.send))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(
+        transport=httpx.MockTransport(lambda request: responses.pop(0)), **kwargs))
+    model = (OpenAIQualityLLM if backend == "openai" else OllamaQualityLLM)("writer", 0.005)
+
+    async def exercise():
+        recorder.current.set({"case_id": "C01", "turn": 1, "repetition": 1})
+        try:
+            return (await model.write("질문", [], 1, None, on_token=on_token))[0]
+        except (httpx.HTTPError, RuntimeError) as error:
+            return error
+        finally:
+            await llm_http.close_shared_client()
+
+    result = asyncio.run(exercise())
+    return result, [json.loads(line) for line in (tmp_path / "model-usage.jsonl").read_text().splitlines()]
+
+
+def stream_of(content, status=200, **headers):
+    """실제 네트워크처럼 줄 중간에서 끊긴 조각으로 본문을 보낸다."""
+    async def chunks():
+        for start in range(0, len(content), 7):
+            yield content[start:start + 7]
+    return httpx.Response(status, headers={"content-type": "text/event-stream", **headers}, content=chunks())
+
+
+@pytest.mark.parametrize("backend,content,model", [
+    ("openai", OPENAI_STREAM, "gpt-4o-2024"), ("ollama", OLLAMA_STREAM, "qwen3:8b")])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_streamed_answer_usage_is_recorded_once(tmp_path, monkeypatch, backend, content, model, compressed):
+    response = stream_of(gzip.compress(content), **{"content-encoding": "gzip"}) if compressed else stream_of(content)
+    answer, rows = write_answers(tmp_path, monkeypatch, backend, [response])
+    assert answer == "답"
+    assert len(rows) == 1
+    assert rows[0]["usage"]["total_tokens"] == 12
+    assert (rows[0]["provider"], rows[0]["requested_model"], rows[0]["resolved_model"]) == (backend, "writer", model)
+    assert rows[0]["elapsed_ms"] > 0 and rows[0]["case_id"] == "C01" and "error" not in rows[0]
+
+
+def test_retried_stream_records_each_attempt(tmp_path, monkeypatch):
+    answer, rows = write_answers(tmp_path, monkeypatch, "openai", [
+        stream_of(b"{}", 503, **{"retry-after": "0"}), stream_of(OPENAI_STREAM)])
+    assert answer == "답"
+    assert [(r["http_status"], (r["usage"] or {}).get("total_tokens")) for r in rows] == [(503, None), (200, 12)]
+
+
+def failing_receiver(piece):
+    raise RuntimeError("화면 전달 실패")
+
+
+@pytest.mark.parametrize("on_token,error", [
+    (lambda piece: None, httpx.RemoteProtocolError), (failing_receiver, RuntimeError)])
+def test_interrupted_stream_does_not_fabricate_usage(tmp_path, monkeypatch, on_token, error):
+    first_token_only = OPENAI_STREAM.split(b"\n\n")[0] + b"\n\n"
+    result, rows = write_answers(tmp_path, monkeypatch, "openai", [stream_of(first_token_only)], on_token=on_token)
+    assert isinstance(result, error)
+    assert [(r["http_status"], r["usage"]) for r in rows] == [(200, None)]
