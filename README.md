@@ -94,10 +94,6 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 - 조치를 안내할 뿐 직접 실행하지 않습니다.
 - 인증이 없어 로컬 실행을 전제로 합니다.
 
-## 프로젝트 출처
-
-교육용 실습 코드([첫 커밋](https://github.com/InwooLeeme/ai_mini_project/commit/3fb307358af4d9451c3c3c2040b41f6a042cc1ef))에서 시작했습니다. LangGraph 흐름, MCP 서버, 예제 데이터의 뼈대는 그 코드에서 왔습니다. 이후 대상 확인, 런북 검색, 답변 검증, 스트리밍과 중단 처리, Claude 연동, 비용 측정, 테스트와 평가 도구를 추가했습니다. 변경 과정은 [PR 목록](https://github.com/InwooLeeme/ai_mini_project/pulls?q=is%3Apr+is%3Amerged)에서 볼 수 있습니다.
-
 ## 문서
 
 | 문서 | 내용 |
