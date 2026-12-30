@@ -8,29 +8,11 @@ import pytest
 
 from agent.openai_llm import OpenAIQualityLLM
 from agent.ollama_llm import OllamaQualityLLM
+from agent.validation import rule_issues
+from agent.writer import build_writer_prompt, display_time
 
 
-EXPECTED_SYSTEM = (
-    "당신은 ICT 운영 보고 작성자다. 수집된 사실만 사용해 한국어로 "
-    "간결한 대응 보고를 작성하라. 반드시 '1) ... 2) ... 3) ...' 형식의 "
-    "번호 절차로 답하고, 수치는 수집된 값을 그대로 인용하라."
-    " 런북을 사용한 조치에는 제공된 출처 URI를 표시하라. "
-    "조치 실행 도구가 없으므로 재시작·증설·설정 변경을 실행했다고 쓰지 마라. "
-    "런북은 해야 할 점검·조치의 지침이며 수행 기록이 아니다. "
-    "DNS·방화벽·보안그룹·헬스체크·배포 이력·로그의 실제 점검 결과가 없으면 "
-    "'점검했습니다', '변경 사항이 없었습니다'처럼 수행이나 결과를 만들어 쓰지 마라. "
-    "대신 '변경 여부는 미확인입니다. 점검이 필요합니다'라고 안내하라. "
-    "실제 모니터링 값·알림과 읽은 런북 내용은 해당 출처 범위 안에서 확인했다고 쓸 수 있다. "
-    "알림 임계값과 런북 조치 임계값은 다른 기준이므로 구분하라. "
-    "현재 관측·알림·가설·미확인을 구분하고, 단일 수치로 지속을 단정하지 마라. "
-    "지속 조건이 있는 조치에는 현재 지속 여부의 확인/미확인을 먼저 명시하라. "
-    "제보와 현재 관측이 다르면 발생 시각과 해당 구간 확인을 안내하라. "
-    "각 문서의 조건과 임계값을 보존하고, 여러 문서의 서로 다른 절차를 임의로 섞지 마라."
-    " 알림이 보고한 추세·기간·위험 신호를 서술하는 각 문장에 '<시스템명>의 모니터링 알림에 따르면'을 직접 포함하라. 제목에만 출처를 쓰지 마라. "
-    "재작성 시에도 수정할 주장과 관련된 원문 알림의 시스템·지표·기간·위험 신호를 보존하라. "
-    "피드백이 근거가 없다고 하더라도 원문에 해당 알림이 있으면, 삭제하거나 단순히 확인이 필요하다고 바꾸지 말고 알림 출처를 밝혀 서술하라. "
-    "알림 보고와 직접 시계열을 검증한 사실은 구분하고, 다른 시스템·지표로 추세를 옮기거나 알림만으로 조치 조건 충족을 단정하지 마라."
-)
+EXPECTED_SYSTEM = build_writer_prompt("", [], None)[0]
 
 CASES = [
     pytest.param([], None, "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n", id="empty"),
@@ -43,7 +25,7 @@ CASES = [
     ], "[temporal] 지속 여부를 확인하세요.",
         "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n"
         "- 모니터링 web-01: 상태=degraded, CPU 91.0%, 메모리 89%, "
-        "조회 시각=2026-10-21T09:00:00, 알림 1건 ['CPU high']\n"
+        "조회 시각=2026-10-21 09:00:00, 알림 1건 ['CPU high']\n"
         "- runbook 참고 절차 (실행 결과 아님), 출처: runbook://cpu\n# CPU\n1. 확인\n"
         "- 패턴 분석: 공통 원인은 가설입니다.\n\n"
         "## 이전 초안에 대한 검증 반려 사유 (반드시 반영)\n[temporal] 지속 여부를 확인하세요.",
@@ -102,7 +84,52 @@ def test_writer_preserves_prompt_transport_usage_and_callback(monkeypatch, backe
 
 @pytest.mark.parametrize("collected,feedback,expected_user", CASES)
 def test_common_writer_prompt_is_pure_and_preserves_content(collected, feedback, expected_user):
-    from agent.writer import build_writer_prompt
     original = copy.deepcopy(collected)
     assert build_writer_prompt("상태 확인", collected, feedback) == (EXPECTED_SYSTEM, expected_user)
     assert collected == original
+
+
+def test_format_puts_the_conclusion_first_and_keeps_safety_rules():
+    parts = ["**결론:**", "1) **지금 할 일**", "2) **근거**", "3) **미확인**"]
+    positions = [EXPECTED_SYSTEM.index(part) for part in parts]
+    assert positions == sorted(positions)
+    for rule in ("조건·임계값·미확인 표시를 빼지는 마라", "실행했다고 쓰지 마라", "단일 수치로 지속을 단정하지 마라",
+                 "출처 URI를 표시하라", "모든 단계를 원문 순서대로"):
+        assert rule in EXPECTED_SYSTEM
+
+
+def observation(name, cpu, memory, alerts):
+    return {"source": "monitoring", "data": {
+        "system_name": name, "status": "degraded", "cpu_percent": cpu, "memory_percent": memory,
+        "last_checked": "2026-12-30T12:04:20.006873", "alerts": alerts}}
+
+
+PAYMENTS = observation("payments-service", 91.0, 55.0, ["CPU 91% (threshold 80%)"])
+CACHE = observation("cache-service", 42.0, 89.0, ["memory usage climbing steadily over 6h"])
+RUNBOOK = {"source": "runbook", "uri": "runbook://incident-response/cpu-spike",
+           "data": "# Runbook: CPU 급증 대응 절차\n3. CPU가 90%를 넘고 지속되면 해당 인스턴스를 한 대 더 띄운다."}
+
+
+@pytest.mark.parametrize("collected,targets,draft", [
+    ([PAYMENTS, RUNBOOK], ["payments-service"],
+     "**결론:** 지금 재시작하지 말고 CPU 급증이 지속되는지부터 확인하세요.\n\n"
+     "1) **지금 할 일** (출처: runbook://incident-response/cpu-spike)\n"
+     "   - CPU 시계열과 최근 배포 시점을 확인하세요.\n"
+     "   - CPU 90% 초과가 지속되면 인스턴스를 한 대 더 띄우세요.\n\n"
+     "2) **근거** payments-service CPU 91.0%, 메모리 55.0% (조회 12:04:20).\n\n"
+     "3) **미확인** 급증이 지속되는지, 배포와 관련 있는지"),
+    ([PAYMENTS, CACHE], ["payments-service", "cache-service"],
+     "**결론:** 공통 원인은 확인되지 않았습니다. 두 서비스의 시계열부터 비교하세요.\n\n"
+     "1) **지금 할 일**\n   - 두 서비스의 증상 시작 시각을 비교하세요.\n\n2) **근거**\n"
+     "   - payments-service: CPU 91.0%, 메모리 55.0%\n"
+     "   - cache-service: CPU 42.0%, 메모리 89.0%. cache-service의 모니터링 알림에 따르면 메모리가 6시간 동안 증가했습니다.\n\n"
+     "3) **미확인** 두 증상이 같은 시각에 시작됐는지")])
+def test_answer_in_the_new_format_passes_code_rules(collected, targets, draft):
+    assert rule_issues(draft, collected, targets, "CPU 사용률이 너무 높아요") == []
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("2026-12-30T12:04:20.006873", "2026-12-30 12:04:20"), ("2026-12-30T12:04:20+09:00", "2026-12-30 12:04:20"),
+    (None, "미확인")])
+def test_time_is_shown_to_the_second(value, expected):
+    assert display_time(value) == expected

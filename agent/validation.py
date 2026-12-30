@@ -6,6 +6,7 @@ import re
 import time
 
 from .llm_roles import ReviewModel
+from .writer import display_time
 
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
@@ -438,7 +439,7 @@ def limited_answer(collected, targets, *,
         d = obs.get(target)
         if d:
             lines.append(f"- {target}: 상태={d['status']}, CPU {d['cpu_percent']}%, "
-                         f"메모리 {d['memory_percent']}%, 조회 시각={d.get('last_checked', '미확인')}")
+                         f"메모리 {d['memory_percent']}%, 조회 시각={display_time(d.get('last_checked'))}")
             alerts = d.get('alerts', [])
             if alerts:
                 lines.append('  모니터링 알림 원문(시계열 검증·원인 판단은 추가 확인 필요):')
