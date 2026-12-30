@@ -9,6 +9,13 @@ groups:
         expr: 100 * process_resident_memory_bytes / on(service) service_memory_limit_bytes
       - record: service:latency_p95_seconds
         expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[30s])))
+      - record: service:error_percent
+        # 5xx가 한 번도 없으면 분자가 비므로 0으로 채운다.
+        expr: |
+          100 * (sum by (service) (rate(http_requests_total{status=~"5.."}[30s])) or sum by (service) (rate(http_requests_total[30s])) * 0)
+            / (sum by (service) (rate(http_requests_total[30s])) > 0)
+      - record: service:pool_percent
+        expr: 100 * avg_over_time(db_pool_connections_in_use[30s]) / on(service) db_pool_connections_max
       # 이 서비스가 다른 서비스를 호출하고 기다린 시간. 누가 누구를 호출하는지도 이 지표로 안다.
       - record: service_dependency:latency_p95_seconds
         expr: histogram_quantile(0.95, sum by (service, depends_on, le) (rate(dependency_request_duration_seconds_bucket[30s])))
@@ -40,3 +47,13 @@ groups:
         for: 30s
         annotations:
           summary: 'p95 latency {{ $value | printf "%.1f" }}s (threshold 1.0s)'
+      - alert: HighErrorRate
+        expr: service:error_percent > 5
+        for: 30s
+        annotations:
+          summary: 'error rate {{ $value | printf "%.0f" }}% (threshold 5%)'
+      - alert: PoolNearlyFull
+        expr: service:pool_percent > 90
+        for: 30s
+        annotations:
+          summary: 'connection pool {{ $value | printf "%.0f" }}% used (threshold 90%)'

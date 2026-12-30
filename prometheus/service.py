@@ -22,20 +22,31 @@ CPU_LIMIT = float(os.environ.get("CPU_LIMIT_CORES", "0.5"))
 MEMORY_LIMIT = int(os.environ.get("MEMORY_LIMIT_MB", "256")) * 1024 * 1024
 REQUESTS_PER_SECOND = float(os.environ.get("REQUESTS_PER_SECOND", "5"))
 
-FAULTS = {"payments-service": {"cpu-overload"}, "cache-service": {"memory-leak", "slow-response"}}[SERVICE]
+FAULTS = {"payments-service": {"cpu-overload", "pool-exhaustion"},
+          "cache-service": {"memory-leak", "slow-response", "outage"}}[SERVICE]
 ENTRY_BYTES = 200 * 1024
 MAX_ENTRIES = 50               # 정상일 때 캐시가 보관하는 항목 수
 LEAK_STOP_RATIO = 0.95         # 컨테이너가 강제 종료되어 관측이 끊기기 전에 증가를 멈춘다
 OVERLOAD_RATIO = 0.95          # CPU 한도 대비 목표 사용률
 SLOW_SECONDS = 1.4             # 런북의 p95 기준 1.0초를 넘는 지연
 
-BUCKETS = (.005, .01, .025, .05, .1, .25, .5, .75, 1, 1.25, 1.5, 2, 3, 5)
+POOL_SIZE = 5                  # 동시에 쓸 수 있는 DB 커넥션 수
+QUERY_SECONDS = 0.02
+SLOW_QUERY_SECONDS = 1.2       # 초당 5건이면 커넥션이 6개 필요해 풀이 모자란다
+POOL_TIMEOUT_SECONDS = 1.0     # 커넥션을 이만큼 기다려도 얻지 못하면 실패로 처리한다
+
+BUCKETS = (.005, .01, .025, .05, .1, .25, .5, .75, 1, 1.25, 1.5, 2, 2.5, 3, 5)
 LATENCY = Histogram("http_request_duration_seconds", "요청 처리 시간", ["service"], buckets=BUCKETS)
 DEPENDENCY_LATENCY = Histogram("dependency_request_duration_seconds", "다른 서비스를 호출하고 응답을 받기까지의 시간",
                                ["service", "depends_on"], buckets=BUCKETS)
 REQUESTS = Counter("http_requests_total", "처리한 요청 수", ["service", "status"])
 Gauge("service_cpu_limit_cores", "CPU 한도(코어)", ["service"]).labels(SERVICE).set(CPU_LIMIT)
 Gauge("service_memory_limit_bytes", "메모리 한도(바이트)", ["service"]).labels(SERVICE).set(MEMORY_LIMIT)
+
+if SERVICE == "payments-service":
+    POOL_IN_USE = Gauge("db_pool_connections_in_use", "사용 중인 DB 커넥션 수", ["service"]).labels(SERVICE)
+    Gauge("db_pool_connections_max", "DB 커넥션 풀 크기", ["service"]).labels(SERVICE).set(POOL_SIZE)
+    pool = asyncio.Semaphore(POOL_SIZE)
 
 cache: OrderedDict[str, bytes] = OrderedDict()
 active: dict[str, float] = {}  # 장애 이름 → 자동으로 꺼질 시각(monotonic)
@@ -71,6 +82,17 @@ def burn_cpu() -> None:
         while time.thread_time() - spent < 0.1 * CPU_LIMIT * OVERLOAD_RATIO:
             hashlib.sha256(b"payment" * 100).digest()
         time.sleep(max(0.0, 0.1 - (time.monotonic() - window)))
+
+
+async def save_payment() -> None:
+    """결제를 저장하는 쿼리. 장애에서는 쿼리가 커넥션을 오래 붙잡아 뒤의 요청이 풀에서 기다린다."""
+    await asyncio.wait_for(pool.acquire(), POOL_TIMEOUT_SECONDS)
+    POOL_IN_USE.inc()
+    try:
+        await asyncio.sleep(SLOW_QUERY_SECONDS if is_active("pool-exhaustion") else QUERY_SECONDS)
+    finally:
+        POOL_IN_USE.dec()
+        pool.release()
 
 
 async def send_traffic(client: httpx.AsyncClient) -> None:
@@ -132,18 +154,30 @@ if SERVICE == "payments-service":
             response.raise_for_status()
         except httpx.HTTPError as error:
             raise HTTPException(502, "cache-service 호출 실패") from error
+        try:
+            await save_payment()
+        except TimeoutError as error:
+            raise HTTPException(503, "DB 커넥션을 얻지 못함") from error
         return {"order": order, "status": "paid"}
 else:
     @app.get("/item")
     async def item(key: str):
+        refuse_during_outage()
         if is_active("slow-response"):
             await asyncio.sleep(SLOW_SECONDS)
         store(key)
         return {"key": key}
 
 
+def refuse_during_outage() -> None:
+    """중단 장애에서는 업무 요청과 지표 수집에 답하지 않는다. 장애를 끄는 주소와 상태 확인만 남긴다."""
+    if is_active("outage"):
+        raise HTTPException(503, "서비스 중단")
+
+
 @app.get("/metrics")
 async def metrics():
+    refuse_during_outage()
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

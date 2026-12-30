@@ -22,5 +22,5 @@ scrape_configs:
     # 계산식과 알림에 쓰는 지표만 저장한다. 파이썬 GC 같은 기본 지표가 전체의 절반을 차지한다.
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: process_cpu_seconds_total|process_resident_memory_bytes|service_(cpu|memory)_limit_.*|http_requests_total|(http|dependency)_request_duration_seconds_bucket
+        regex: process_cpu_seconds_total|process_resident_memory_bytes|service_(cpu|memory)_limit_.*|http_requests_total|db_pool_connections_.*|(http|dependency)_request_duration_seconds_bucket
         action: keep
