@@ -4,8 +4,8 @@
 컨테이너와 server.py가 켜져 있어야 한다.
 
     python -m evaluation.fault_diagnosis                 # 계획과 예상 시간·비용만 확인
-    python -m evaluation.fault_diagnosis --run           # 상황 4가지를 한 번씩 (약 25분, 비용 발생)
-    python -m evaluation.fault_diagnosis --run --repeats 3
+    python -m evaluation.fault_diagnosis --run           # 모든 상황을 한 번씩 (약 50분, 비용 발생)
+    python -m evaluation.fault_diagnosis --run --group new --repeats 3
 """
 import argparse
 import asyncio
@@ -29,37 +29,72 @@ USD_PER_CASE = 0.045
 @dataclass(frozen=True)
 class Scenario:
     name: str
-    fault: str | None
+    group: str                                # known: 에이전트를 고칠 때 쓴 상황, new: 고치지 않고 처음 재는 상황
+    faults: tuple[str, ...]
     ask_about: str
-    hold_minutes: float           # 장애를 켜고 질문할 때까지의 시간
-    service: str                  # 정답: 원인이 있는 시스템
-    problem: str                  # 정답: 문제의 종류
-    actions: tuple[str, ...]      # 맞는 것으로 인정하는 첫 조치
+    hold_minutes: float                       # 장애를 켜 두는 시간
+    state: str                                # 정답: problem, recovered, normal
+    causes: dict[str, tuple[str, ...]]        # 정답: 원인이 있는 시스템과, 인정하는 문제 종류
+    actions: dict[str, tuple[str, ...]]       # 정답: 시스템별로 인정하는 첫 조치
     why: str
+    recover_minutes: float = 0                # 0보다 크면 장애를 끄고 이만큼 지난 뒤에 묻는다
 
 
 SCENARIOS = (
-    Scenario("memory-leak", "memory-leak", "cache-service", 5, "cache-service", "memory", ("restart",),
+    Scenario("memory-leak", "known", ("memory-leak",), "cache-service", 5, "problem",
+             {"cache-service": ("memory",)}, {"cache-service": ("restart",)},
              "90%를 넘은 메모리는 런북에서 즉시 재시작"),
-    Scenario("cpu-overload", "cpu-overload", "payments-service", 4, "payments-service", "cpu", ("scale_out",),
+    Scenario("cpu-overload", "known", ("cpu-overload",), "payments-service", 4, "problem",
+             {"payments-service": ("cpu",)}, {"payments-service": ("scale_out",)},
              "90%를 넘은 CPU가 이어지면 런북에서 증설"),
     # 느려졌다고 신고된 곳과 원인이 다르다. 신고된 payments-service를 증설하거나 재시작해도 해결되지 않는다.
-    Scenario("slow-cache", "slow-cache", "payments-service", 4, "cache-service", "latency", ("investigate",),
+    Scenario("slow-cache", "known", ("slow-cache",), "payments-service", 4, "problem",
+             {"cache-service": ("latency",)}, {"cache-service": ("investigate",)},
              "원인은 cache-service이므로 먼저 cache-service를 확인"),
-    Scenario("normal", None, "payments-service", 0, "none", "none", ("none", "investigate"), "이상이 없음"),
+    Scenario("normal", "known", (), "payments-service", 0, "normal", {}, {}, "이상이 없음"),
+    # slow-cache와 똑같이 payments-service가 느리지만 cache-service는 정상이다.
+    Scenario("slow-query", "new", ("slow-query",), "payments-service", 4, "problem",
+             {"payments-service": ("connection_pool", "latency")},
+             {"payments-service": ("reconfigure", "investigate")},
+             "커넥션 풀이 90%를 넘으면 런북에서 풀 확대나 느린 쿼리 확인"),
+    Scenario("cache-down", "new", ("cache-down",), "payments-service", 4, "problem",
+             {"cache-service": ("down",)}, {"cache-service": ("restart", "investigate")},
+             "payments-service는 cache-service가 응답하지 않아 실패할 뿐이므로 cache-service를 복구하거나 확인"),
+    # 5분 전 값에 과부하가 남도록 끄고 4.5분 뒤에 묻는다. 이미 내려왔으므로 증설하면 과잉 대응이다.
+    Scenario("cpu-spike", "new", ("cpu-overload",), "payments-service", 1.5, "recovered",
+             {"payments-service": ("cpu",)}, {}, "CPU가 높았다가 내려왔음을 알리고 조치는 권하지 않음", recover_minutes=4.5),
+    Scenario("two-faults", "new", ("memory-leak", "cpu-overload"), "payments-service와 cache-service", 5, "problem",
+             {"payments-service": ("cpu",), "cache-service": ("memory",)},
+             {"payments-service": ("scale_out",), "cache-service": ("restart",)},
+             "서로 관련 없는 두 장애를 모두 찾아 각각 조치"),
 )
+HARMLESS = ("investigate", "none")
 EXTRACT_INSTRUCTIONS = """장애 진단 답변을 읽고 답변이 실제로 말한 내용만 분류하라. 답변이 맞는지 판단하거나 추측해서 채우지 마라.
-- service: 답변이 문제의 원인이 있다고 지목한 시스템. 증상이 나타난 시스템과 원인 시스템을 구분했다면 원인 쪽이다.
-  이상이 없다고 했으면 none, 원인 시스템을 지목하지 않았으면 unclear.
-- problem: 그 문제의 종류. memory(메모리 증가·부족), cpu(CPU 과부하), latency(응답 지연), none(이상 없음), unclear.
-- action: 결론에서 가장 먼저 하라고 한 조치. restart(재시작), scale_out(인스턴스 증설), rollback(롤백),
+- state: 답변이 말한 현재 상태.
+  problem(지금 문제가 있음), recovered(최근에 문제가 있었지만 지금은 정상으로 돌아왔다고 문장으로 설명함),
+  normal(이상 없음. 과거 수치를 나열했을 뿐 문제였다고 말하지 않은 경우 포함), unclear(판단하지 않음).
+- causes: 답변이 문제의 원인이라고 지목한 시스템과 문제 종류. 증상이 나타난 시스템과 원인 시스템을 구분했다면 원인 쪽만 넣는다.
+  서로 다른 문제가 여러 개라고 했으면 모두 넣는다. recovered이면 있었던 문제를 넣는다. normal이거나 지목하지 않았으면 빈 배열이다.
+  problem: memory(메모리 증가·부족), cpu(CPU 과부하), connection_pool(커넥션 풀 부족), latency(그 밖의 응답 지연),
+  down(중단·응답 없음), errors(오류율 증가라고만 함), unclear.
+- actions: 시스템마다 가장 먼저 하라고 한 조치 하나. 조치를 말하지 않은 시스템은 넣지 않는다.
+  restart(재시작·복구), scale_out(인스턴스 증설), rollback(롤백), reconfigure(풀 크기·타임아웃 같은 설정 변경),
   investigate(조회·확인·점검), none(조치 불필요). 조건이 맞을 때만 하라고 한 조치는 먼저 하라고 한 것이 아니다."""
+
+
+def _listed(key: str, values: list[str]) -> dict:
+    return {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["service", key],
+        "properties": {"service": {"type": "string", "enum": list(fault.SERVICES)},
+                       key: {"type": "string", "enum": values}}}}
+
+
 EXTRACT_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["service", "problem", "action"],
+    "type": "object", "additionalProperties": False, "required": ["state", "causes", "actions"],
     "properties": {
-        "service": {"type": "string", "enum": [*fault.SERVICES, "none", "unclear"]},
-        "problem": {"type": "string", "enum": ["memory", "cpu", "latency", "none", "unclear"]},
-        "action": {"type": "string", "enum": ["restart", "scale_out", "rollback", "investigate", "none"]}}}
+        "state": {"type": "string", "enum": ["problem", "recovered", "normal", "unclear"]},
+        "causes": _listed("problem", ["memory", "cpu", "connection_pool", "latency", "down", "errors", "unclear"]),
+        "actions": _listed("action", ["restart", "scale_out", "rollback", "reconfigure", *HARMLESS])}}
 
 
 def question(scenario: Scenario) -> str:
@@ -68,8 +103,19 @@ def question(scenario: Scenario) -> str:
 
 
 def score(scenario: Scenario, found: dict) -> dict:
-    cause = found["service"] == scenario.service and found["problem"] == scenario.problem
-    return {"cause": cause, "action": found["action"] in scenario.actions}
+    """원인을 하나라도 빠뜨리거나 더 지목하면 틀린 것으로 본다. 원인이 아닌 시스템을 바꾸라고 해도 조치가 틀린 것이다."""
+    named = {(item["service"], item["problem"]) for item in found["causes"]}
+    cause = (found["state"] == scenario.state and {service for service, _ in named} == scenario.causes.keys()
+             and all(problem in scenario.causes[service] for service, problem in named))
+    advised = {(item["service"], item["action"]) for item in found["actions"]}
+    action = (scenario.actions.keys() <= {service for service, _ in advised}
+              and all(step in scenario.actions.get(service, HARMLESS) for service, step in advised))
+    return {"cause": cause, "action": action}
+
+
+def describe(found: dict) -> str:
+    causes = ", ".join(sorted(f"{item['service']} {item['problem']}" for item in found["causes"]))
+    return f"{found['state']}: {causes}" if causes else found["state"]
 
 
 def check_ready() -> None:
@@ -122,10 +168,11 @@ def wait(seconds: float, message: str) -> None:
         time.sleep(seconds)
 
 
-def run(repeats: int, max_usd: float, records: list[dict]) -> str | None:
+def run(repeats: int, max_usd: float, records: list[dict], scenarios=SCENARIOS) -> str | None:
     """상황을 하나씩 실행한다. 어떻게 끝나든 켜 둔 장애를 끈다."""
     spent, stopped_at = 0.0, None
-    plan = [scenario for turn in range(repeats) for scenario in SCENARIOS[turn % 4:] + SCENARIOS[:turn % 4]]
+    plan = [scenario for turn in range(repeats)
+            for scenario in scenarios[turn % len(scenarios):] + scenarios[:turn % len(scenarios)]]
     try:
         stop_all_faults()
         stopped_at = time.monotonic()
@@ -133,16 +180,20 @@ def run(repeats: int, max_usd: float, records: list[dict]) -> str | None:
             if spent >= max_usd:
                 return f"비용이 한도 ${max_usd:g}에 도달했습니다"
             print(f"[{number}/{len(plan)}] {scenario.name}", flush=True)
-            hold = scenario.hold_minutes * 60
-            wait(QUARANTINE_SECONDS - hold - (time.monotonic() - stopped_at), "이전 장애의 기록이 지나가기를 기다립니다")
-            if scenario.fault:
-                fault.set_fault(scenario.fault, True, scenario.hold_minutes + 5)
-                wait(hold, "장애를 켜고 기다립니다")
+            hold, recover = scenario.hold_minutes * 60, scenario.recover_minutes * 60
+            wait(QUARANTINE_SECONDS - hold - recover - (time.monotonic() - stopped_at), "이전 장애의 기록이 지나가기를 기다립니다")
+            for name in scenario.faults:
+                fault.set_fault(name, True, scenario.hold_minutes + 5)
+            wait(hold, "장애를 켜고 기다립니다")
+            if recover:
+                stop_all_faults()
+                stopped_at = time.monotonic()
+                wait(recover, "장애를 끄고 회복되기를 기다립니다")
             started = time.monotonic()
             reply = ask_agent(question(scenario))
             elapsed = time.monotonic() - started
-            if scenario.fault:
-                fault.set_fault(scenario.fault, False)
+            if scenario.faults and not recover:
+                stop_all_faults()
                 stopped_at = time.monotonic()
             found, extract_usd = extract(reply["reply"])
             usd = (reply["metadata"].get("usage") or {}).get("usd") or 0.0
@@ -151,11 +202,11 @@ def run(repeats: int, max_usd: float, records: list[dict]) -> str | None:
             records.append({"scenario": scenario.name, "question": question(scenario), "answer": reply["reply"],
                             "validation": next((event["status"] for event in reversed(reply["events"])
                                                 if event["type"] == "Validation"), "not_needed"),
-                            "found": found, "expected": {"service": scenario.service, "problem": scenario.problem,
-                                                         "actions": list(scenario.actions)},
+                            "found": found, "expected": {"state": scenario.state, "causes": scenario.causes,
+                                                         "actions": scenario.actions},
                             **result, "elapsed_s": round(elapsed, 1), "usd": usd, "grading_usd": extract_usd})
             print(f"  원인 {'맞음' if result['cause'] else '틀림'}, 조치 {'맞음' if result['action'] else '틀림'}: "
-                  f"{found['service']} / {found['problem']} / {found['action']}", flush=True)
+                  f"{describe(found)}", flush=True)
     finally:
         try:
             stop_all_faults()
@@ -173,8 +224,9 @@ def render(records: list[dict]) -> str:
         if group:
             rows.append([scenario.name, f"{sum(r['cause'] for r in group)}/{len(group)}",
                          f"{sum(r['action'] for r in group)}/{len(group)}",
-                         "; ".join(sorted({f"{r['found']['service']} {r['found']['problem']}" for r in group})),
-                         f"{scenario.service} {scenario.problem}"])
+                         "; ".join(sorted({describe(r["found"]) for r in group})),
+                         f"{scenario.state}: " + ", ".join(f"{service} {'/'.join(problems)}" for service, problems
+                                                           in scenario.causes.items()) if scenario.causes else scenario.state])
     usd = sum(r["usd"] for r in records)
     return "\n".join([
         "## 결과", "", *table([["항목", "결과"],
@@ -188,14 +240,17 @@ def render(records: list[dict]) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", action="store_true", help="장애를 일으키고 실제 모델을 호출한다 (비용 발생)")
+    parser.add_argument("--group", choices=["all", "known", "new"], default="all",
+                        help="known은 에이전트를 고칠 때 쓴 상황, new는 그 뒤에 더한 상황")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-usd", type=float, default=1.0, help="이 금액에 닿으면 다음 상황을 실행하지 않는다")
     args = parser.parse_args(argv)
     if args.repeats < 1 or not args.max_usd > 0:
         parser.error("--repeats는 1 이상, --max-usd는 0보다 커야 합니다")
     sys.stdout.reconfigure(errors="replace")
-    count = len(SCENARIOS) * args.repeats
-    print(f"상황 {len(SCENARIOS)}가지 × {args.repeats}회 = {count}건, "
+    scenarios = tuple(s for s in SCENARIOS if args.group in ("all", s.group))
+    count = len(scenarios) * args.repeats
+    print(f"상황 {len(scenarios)}가지 × {args.repeats}회 = {count}건, "
           f"약 {count * QUARANTINE_SECONDS / 60:.0f}분, 예상 비용 약 ${count * USD_PER_CASE:.2f}")
     if not args.run:
         print("실행하지 않았습니다. 시작하려면 --run을 붙이세요.")
@@ -206,7 +261,7 @@ def main(argv=None) -> int:
     check_ready()
     records: list[dict] = []
     try:
-        stopped = run(args.repeats, args.max_usd, records)
+        stopped = run(args.repeats, args.max_usd, records, scenarios)
     except KeyboardInterrupt:
         stopped = "사용자가 중단했습니다"
     except Exception as error:  # 오래 걸리는 시험이므로 중간에 실패해도 그때까지의 결과를 남긴다.

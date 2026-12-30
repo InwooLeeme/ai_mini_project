@@ -18,10 +18,13 @@ FAULTS = {
     "memory-leak": ("cache-service", "캐시가 항목을 지우지 않아 메모리가 계속 늘어남"),
     "cpu-overload": ("payments-service", "무거운 계산이 반복되어 CPU를 한도 가까이 사용"),
     "slow-cache": ("cache-service", "캐시 응답이 느려져 payments-service까지 느려짐"),
+    "slow-query": ("payments-service", "쿼리가 DB 커넥션을 오래 붙잡아 커넥션 풀이 부족해짐"),
+    "cache-down": ("cache-service", "캐시가 응답하지 않아 결제 요청이 실패함"),
 }
-NAMES = {"slow-cache": "slow-response"}  # 명령 이름과 서비스 안의 이름이 다른 장애
+NAMES = {"slow-cache": "slow-response", "slow-query": "pool-exhaustion", "cache-down": "outage"}  # 명령 이름과 서비스 안의 이름이 다른 장애
 METRICS = {"CPU": ("service:cpu_percent", "{:.0f}%"), "메모리": ("service:memory_percent", "{:.0f}%"),
-           "p95 지연": ("service:latency_p95_seconds", "{:.2f}초")}
+           "p95 지연": ("service:latency_p95_seconds", "{:.2f}초"),
+           "오류율": ("service:error_percent", "{:.0f}%"), "커넥션 풀": ("service:pool_percent", "{:.0f}%")}
 
 
 def request(url: str, body: dict | None = None):
@@ -48,8 +51,9 @@ def print_status() -> None:
     values = {label: query(expression) for label, (expression, _) in METRICS.items()}
     alerts = request(f"{PROMETHEUS}/api/v1/alerts")["data"]["alerts"]
     for service in SERVICES:
-        shown = [f"{label} {pattern.format(values[label][service]) if service in values[label] else '수집 중'}"
-                 for label, (_, pattern) in METRICS.items()]
+        shown = [f"{label} {pattern.format(values[label][service]) if service in values[label] else '수집 안 됨'}"
+                 for label, (_, pattern) in METRICS.items()
+                 if label != "커넥션 풀" or service == "payments-service"]  # cache-service에는 DB 커넥션 풀이 없다.
         print(f"{service}: {', '.join(shown)}")
         for alert in alerts:
             if alert["labels"].get("service") == service and alert["state"] == "firing":

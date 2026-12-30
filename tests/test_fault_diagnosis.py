@@ -6,7 +6,18 @@ import pytest
 from evaluation import fault_diagnosis as subject
 from prometheus import fault
 
-ANSWERS = {s.name: {"service": s.service, "problem": s.problem, "action": s.actions[0]} for s in subject.SCENARIOS}
+
+def right_answer(scenario):
+    return {"state": scenario.state,
+            "causes": [{"service": service, "problem": kinds[0]} for service, kinds in scenario.causes.items()],
+            "actions": [{"service": service, "action": steps[0]} for service, steps in scenario.actions.items()]}
+
+
+ANSWERS = {s.name: right_answer(s) for s in subject.SCENARIOS}
+
+
+def named(name):
+    return next(s for s in subject.SCENARIOS if s.name == name)
 
 
 @pytest.fixture
@@ -24,7 +35,8 @@ def world(monkeypatch):
 
     def ask(text):
         state["log"].append(("ask", text, state["now"]))
-        return {"reply": next(iter(state["active"]), "normal"), "events": [{"type": "Validation", "status": "passed"}],
+        return {"reply": "normal" if not state["active"] else next(s.name for s in subject.SCENARIOS
+                                                                  if set(s.faults) == state["active"]), "events": [{"type": "Validation", "status": "passed"}],
                 "metadata": {"usage": {"usd": 0.04}}}
     monkeypatch.setattr(subject.time, "monotonic", lambda: state["now"])
     monkeypatch.setattr(subject.time, "sleep", lambda seconds: state.update(now=state["now"] + seconds))
@@ -35,18 +47,18 @@ def world(monkeypatch):
 
 
 def test_every_fault_is_covered_and_questions_do_not_reveal_the_symptom():
-    assert {s.fault for s in subject.SCENARIOS} == {None, *fault.FAULTS}
+    assert {name for s in subject.SCENARIOS for name in s.faults} == fault.FAULTS.keys()
     for scenario in subject.SCENARIOS:
         text = subject.question(scenario)
-        assert not any(word in text for word in ("메모리", "CPU", "느", "지연", "누수", "정상"))
-    slow = next(s for s in subject.SCENARIOS if s.name == "slow-cache")
-    assert slow.ask_about != slow.service
+        assert not any(word in text for word in ("메모리", "CPU", "느", "지연", "누수", "정상", "중단", "커넥션"))
+    for name in ("slow-cache", "cache-down"):
+        assert named(name).ask_about not in named(name).causes
 
 
 def test_all_scenarios_are_scored_and_no_fault_is_left_on(world):
     records = []
-    assert subject.run(2, 10, records) is None
-    assert len(records) == 8 and all(r["cause"] and r["action"] for r in records)
+    assert subject.run(2, 10, records, tuple(s for s in subject.SCENARIOS if not s.recover_minutes)) is None
+    assert len(records) == 14 and all(r["cause"] and r["action"] for r in records)
     assert world["active"] == set()
 
 
@@ -58,17 +70,53 @@ def test_previous_fault_is_out_of_the_history_before_the_next_question(world):
             stops.append(at)
         elif kind == "ask":
             earlier = [stop for stop in stops if stop < at]
+            # cpu-spike는 방금 끈 자기 장애가 기록에 남아 있어야 하므로 예외다.
+            own = named("cpu-spike").recover_minutes * 60
+            if earlier and at - earlier[-1] == own:
+                earlier = [stop for stop in earlier if stop < at - own]
             assert not earlier or at - earlier[-1] >= subject.QUARANTINE_SECONDS
-    assert len(stops) == 9
+    assert len(stops) == 24  # 3회 × (장애 상황 6가지 + 두 장애를 함께 켠 상황의 2개)
 
 
 @pytest.mark.parametrize("found,cause,action", [
-    ({"service": "payments-service", "problem": "latency", "action": "investigate"}, False, True),
-    ({"service": "cache-service", "problem": "latency", "action": "scale_out"}, True, False),
-    ({"service": "unclear", "problem": "latency", "action": "investigate"}, False, True)])
+    ({"state": "problem", "causes": [{"service": "payments-service", "problem": "latency"}],
+      "actions": [{"service": "payments-service", "action": "investigate"}]}, False, False),
+    ({"state": "problem", "causes": [{"service": "cache-service", "problem": "latency"}],
+      "actions": [{"service": "cache-service", "action": "scale_out"}]}, True, False),
+    ({"state": "problem", "causes": [],
+      "actions": [{"service": "cache-service", "action": "investigate"}]}, False, True)])
 def test_victim_is_not_accepted_as_the_cause(found, cause, action):
-    slow = next(s for s in subject.SCENARIOS if s.name == "slow-cache")
-    assert subject.score(slow, found) == {"cause": cause, "action": action}
+    assert subject.score(named("slow-cache"), found) == {"cause": cause, "action": action}
+
+
+@pytest.mark.parametrize("name,found,cause,action", [
+    # 증상이 같다고 cache-service를 탓하면 둘 다 틀린다.
+    ("slow-query", ANSWERS["slow-cache"], False, False),
+    ("slow-query", {"state": "problem", "causes": [{"service": "payments-service", "problem": "latency"}],
+                    "actions": [{"service": "payments-service", "action": "scale_out"}]}, True, False),
+    ("two-faults", ANSWERS["memory-leak"], False, False),
+    ("memory-leak", ANSWERS["two-faults"], False, False),
+    ("cpu-spike", ANSWERS["normal"], False, True),
+    ("cpu-spike", ANSWERS["cpu-overload"], False, False),
+    ("normal", ANSWERS["cpu-spike"], False, True),
+    ("normal", {"state": "unclear", "causes": [], "actions": []}, False, True),
+    ("cache-down", {"state": "problem", "causes": [{"service": "payments-service", "problem": "errors"}],
+                    "actions": [{"service": "payments-service", "action": "investigate"}]}, False, False)])
+def test_partly_right_answers_are_not_accepted(name, found, cause, action):
+    assert subject.score(named(name), found) == {"cause": cause, "action": action}
+
+
+def test_spike_is_over_but_still_in_the_history_when_asked(world):
+    subject.run(1, 10, [], (named("cpu-spike"),))
+    times = {kind: at for kind, _, at in world["log"]}
+    # 끈 뒤 30초 평균까지 내려왔고, 5분 전 값은 장애 중이다.
+    assert times["ask"] - times["stop"] > 60
+    assert times["start"] + 45 <= times["ask"] - 300 <= times["stop"] - 15
+
+
+def test_group_limits_the_plan(capsys):
+    assert subject.main(["--group", "new", "--repeats", "3"]) == 0
+    assert "상황 4가지 × 3회 = 12건, 약 72분" in capsys.readouterr().out
 
 
 def test_faults_are_stopped_when_the_agent_fails(world, monkeypatch):

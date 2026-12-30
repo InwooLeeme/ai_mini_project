@@ -80,6 +80,9 @@ def test_metrics_do_not_reveal_the_active_fault(service, name):
     client = TestClient(module.app)  # with 없이 열어 부하 스레드와 요청 생성은 시작하지 않는다.
     for fault in module.FAULTS:
         assert switch(client, fault).status_code == 200
+    if name == "cache-service":
+        assert client.get("/metrics").status_code == 503  # 중단 장애에서는 지표도 끊긴다.
+        switch(client, "outage", False)
     metrics = client.get("/metrics").text
     assert f'service_memory_limit_bytes{{service="{name}"}}' in metrics
     assert "fault" not in metrics and not any(fault in metrics for fault in module.FAULTS)
@@ -138,7 +141,7 @@ def test_status_handles_values_not_collected_yet(monkeypatch, capsys):
     monkeypatch.setattr(command, "request", reply)
     assert command.main(["status"]) == 0
     output = capsys.readouterr().out
-    assert "cache-service: CPU 42%, 메모리 42%, p95 지연 수집 중" in output
+    assert "cache-service: CPU 42%, 메모리 42%, p95 지연 수집 안 됨" in output
     assert "알림: firing" in output and "pending" not in output
     assert "slow-cache(30초 뒤 꺼짐)" in output
 
@@ -153,3 +156,25 @@ def test_waiting_time_for_the_cache_is_measured(service, monkeypatch):
     assert TestClient(module.app).post("/pay", params={"order": 1}).status_code == 502
     metrics = TestClient(module.app).get("/metrics").text
     assert 'dependency_request_duration_seconds_count{depends_on="cache-service",service="payments-service"} 1.0' in metrics
+
+
+def test_outage_stops_answers_but_can_still_be_turned_off(service):
+    client = TestClient(service("cache-service").app)
+    switch(client, "outage")
+    assert [client.get(path).status_code for path in ("/item?key=1", "/metrics")] == [503, 503]
+    assert switch(client, "outage", False).json() == {}
+    assert [client.get(path).status_code for path in ("/item?key=1", "/metrics")] == [200, 200]
+
+
+def test_slow_queries_run_out_of_connections(service, monkeypatch):
+    module = service("payments-service")
+    monkeypatch.setattr(module, "SLOW_QUERY_SECONDS", 0.2)
+    monkeypatch.setattr(module, "POOL_TIMEOUT_SECONDS", 0.05)
+
+    async def pay_at_once(count):
+        return await module.asyncio.gather(*(module.save_payment() for _ in range(count)), return_exceptions=True)
+    module.active["pool-exhaustion"] = module.time.monotonic() + 60
+    results = module.asyncio.run(pay_at_once(module.POOL_SIZE + 2))
+    assert [type(r) for r in results] == [type(None)] * module.POOL_SIZE + [TimeoutError] * 2
+    assert module.POOL_IN_USE._value.get() == 0  # 실패한 요청이 커넥션을 돌려주지 않거나 두 번 돌려주지 않는다.
+    assert module.pool._value == module.POOL_SIZE
