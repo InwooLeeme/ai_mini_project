@@ -1,6 +1,6 @@
 """LLM_BACKEND=ollama — 로컬 Ollama 실모델 백엔드 (fake_llm과 동일 인터페이스).
 
-Wave 10a 구도를 실물로: fast(기본 qwen3:0.6b)는 분류·분석·단순 대화, quality(기본
+fast(기본 qwen3:0.6b)는 분류·분석·단순 대화, quality(기본
 qwen3:8b)는 최종 답변 작성 전담. Ollama의 구조화 출력(format=<JSON Schema>)과
 temperature=0으로 변동을 줄이지만 실모델이므로 결정론은 아니다 — 그래서 gate(W6)·
 replan(W7)·validator(W8)가 연출이 아니라 실제 방어선으로 동작한다.

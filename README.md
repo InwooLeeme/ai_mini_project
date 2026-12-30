@@ -84,7 +84,7 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 
 | 명령 | 내용 |
 |---|---|
-| `sh sh/test.sh` | 외부 호출 없는 테스트 800여 개. CI에서 Python 3.11~3.14로 실행 |
+| `sh sh/test.sh` | 외부 호출 없는 테스트 700여 개. CI에서 Python 3.11~3.14로 실행 |
 | `python -m evaluation.run_report` | 요청별 비용·시간·반려 사유 요약 |
 | `python -m evaluation.verifier_check` | 오류를 심은 답변으로 검증 시험. `--run`을 붙이면 모델 호출(비용 발생) |
 
@@ -102,4 +102,3 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 | [아키텍처 가이드](doc/README.md) | 구성 요소, 처리 흐름, 시퀀스 |
 | [설치·설정·API](doc/setup.md) | 실행 방법, 환경 변수, API |
 | [답변 검증](doc/answer-validation.md) · [런북 검색](doc/runbook-rag.md) · [대상 확인](doc/target-system-confirmation.md) · [MCP 안전성](doc/mcp-call-safety.md) | 기능별 상세 설계 |
-| [평가](evaluation/README.md) | 평가 방법과 LangSmith 비교 |

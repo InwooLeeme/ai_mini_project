@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 #
-# all_total — Ollama 실모델로 에이전트를 "기동만" 해두는 스크립트.
-#
-# run_ollama_test.sh처럼 자동으로 요청을 보내고 검증한 뒤 끝나는 것이 아니라,
-# 서버를 켠 채로 그대로 떠 있게 두어 사용자가 직접 테스트해볼 수 있게 한다:
-#   - curl로 /chat, /chat/stream 호출해보기 (manual_ollma.md 사용 예 1~4)
-#   - web_demo_server.py를 추가로 띄워 브라우저 채팅 화면으로 써보기 (사용 예 5)
+# Ollama 실모델로 에이전트를 띄우는 스크립트. 종료할 때까지 계속 떠 있다.
 #
 # 대화 이력을 지우고 시작하려면 --reset 옵션을 준다 (예: bash sh/run_agent_ollma.sh --reset).
 #
@@ -37,7 +32,7 @@ if [ "${RAG_BACKEND:-ollama}" = "ollama" ]; then
     MODELS+=("${RAG_SELECTION_MODEL:-qwen3:8b}")
     EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL:-embeddinggemma:300m}"
 fi
-export LANGCHAIN_PROJECT="capstone-all-total-ollama"   # fake 모드와 프로젝트 분리
+export LANGCHAIN_PROJECT="incident-response-ollama"   # fake 모드와 프로젝트 분리
 echo "LangSmith: project=$LANGCHAIN_PROJECT tracing=${LANGCHAIN_TRACING_V2:-}"
 echo "모델: fast=$FAST_MODEL / writer=$QUALITY_MODEL / validator=$VALIDATOR_MODEL"
 
@@ -45,7 +40,7 @@ echo "모델: fast=$FAST_MODEL / writer=$QUALITY_MODEL / validator=$VALIDATOR_MO
 STARTED_OLLAMA=""
 if ! curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     echo "ollama serve가 없어 백그라운드로 기동합니다..."
-    nohup ollama serve > /tmp/all_total_ollama.log 2>&1 &
+    nohup ollama serve > /tmp/incident_response_ollama.log 2>&1 &
     STARTED_OLLAMA=$!
     for _ in $(seq 1 30); do
         curl -s --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
@@ -85,7 +80,7 @@ cleanup() {
 trap cleanup EXIT
 
 # ── 3) 서버 기동 (백그라운드로 띄운 뒤 준비될 때까지 대기) ─────────────
-LLM_BACKEND=ollama SUPERVISOR_VERSION=v2 python3 server.py &
+LLM_BACKEND=ollama python3 server.py &
 SERVER_PID=$!
 wait_until_ready "$SERVER_PID" http://127.0.0.1:8100/health
 
@@ -114,7 +109,7 @@ cat <<EOF
    python3 web_demo_server.py
    → http://localhost:8600 접속
 
-더 자세한 사용 예는 manual_ollma.md 참고. 종료하려면 이 터미널에서 Ctrl+C.
+종료하려면 이 터미널에서 Ctrl+C.
 EOF
 
 wait "$SERVER_PID"

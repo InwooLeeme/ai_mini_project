@@ -17,7 +17,6 @@ import server
 ])
 def test_runtime_selects_writer_and_validator_independently(monkeypatch, backend, default, writer, validator):
     monkeypatch.setenv('LLM_BACKEND', backend)
-    monkeypatch.setenv('SUPERVISOR_VERSION', 'v2')
     for suffix, value in [('QUALITY', writer), ('VALIDATOR', validator)]:
         key = f'{backend.upper()}_{suffix}_MODEL'
         monkeypatch.delenv(key, raising=False)
@@ -38,18 +37,6 @@ def test_runtime_selects_writer_and_validator_independently(monkeypatch, backend
         assert health['validator_llm'] == f'{backend}:{validator or default}'
 
 
-def test_legacy_runtime_does_not_construct_validator(monkeypatch):
-    monkeypatch.setenv('LLM_BACKEND', 'fake')
-    monkeypatch.setenv('SUPERVISOR_VERSION', 'v1')
-    app = server.create_app(runtime_factory=partial(
-        runtime.create_runtime, mcp_factory=StubMCP,
-        session_store_factory=lambda: SqliteSessionStore(':memory:'), retriever_factory=None,
-    ))
-    with TestClient(app) as client:
-        assert app.state.deps.answer_validator is None
-        assert client.get('/health').json()['validator_llm'] is None
-
-
 @pytest.mark.parametrize('backend', ['openai', 'ollama'])
 @pytest.mark.parametrize('compact', [False, True])
 def test_graph_sends_writing_and_review_to_separate_models(monkeypatch, backend, compact):
@@ -60,7 +47,6 @@ def test_graph_sends_writing_and_review_to_separate_models(monkeypatch, backend,
     from test_app_runtime import make_test_app
 
     monkeypatch.setenv('LLM_BACKEND', backend)
-    monkeypatch.setenv('SUPERVISOR_VERSION', 'v2')
     monkeypatch.setenv('OPENAI_API_KEY', 'offline-key')
     monkeypatch.setenv(f'{backend.upper()}_QUALITY_MODEL', 'writer-custom')
     monkeypatch.setenv(f'{backend.upper()}_VALIDATOR_MODEL', 'validator-custom')

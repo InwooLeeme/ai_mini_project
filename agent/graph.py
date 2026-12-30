@@ -1,4 +1,4 @@
-"""v2 Supervisor — 실제 langgraph.StateGraph (Wave 4·5·6·7·8·10b·15 통합).
+"""장애 진단 LangGraph 그래프.
 
 prepare_request(확인 재개) → route → (chat 직행 | incident 파이프라인)
 incident: resolve_targets(불명확하면 확인 요청으로 종료)
@@ -7,7 +7,7 @@ incident: resolve_targets(불명확하면 확인 요청으로 종료)
           → validate(반려 시 재작성) → finalize
 검색기를 주입하지 않은 기존 비교 경로는 재조사 → analysis 순서를 유지한다.
 
-모든 노드는 SupervisorDeps를 functools.partial로 주입받는다(Wave 13).
+모든 노드는 SupervisorDeps를 functools.partial로 주입받는다.
 각 노드는 @traceable로 LangSmith에 계층 트리로 기록된다.
 """
 import asyncio
@@ -131,7 +131,7 @@ async def prepare_request_node(state: AgentState, deps: SupervisorDeps) -> dict:
 
 @traceable(name="route_node")
 async def route_node(state: AgentState, deps: SupervisorDeps, *, runbook_titles: tuple[str, ...]) -> dict:
-    """Wave 5 — 모든 쿼리가 무거운 파이프라인을 탈 필요는 없다."""
+    """모든 쿼리가 무거운 파이프라인을 탈 필요는 없다."""
     runbook_only = is_runbook_request(state["query"], runbook_titles)
     if (state.get("resumed_target") or state.get("inherited_target")
             or state.get("followup_suggestions") or runbook_only):
@@ -165,7 +165,7 @@ async def resolve_targets_node(state: AgentState, deps: SupervisorDeps) -> dict:
 
 @traceable(name="chat_answer_node")
 async def chat_answer_node(state: AgentState, deps: SupervisorDeps) -> dict:
-    """Wave 5 direct 경로 — 히스토리 기반 응답 (Wave 12 세션 증명 지점).
+    """일반 대화 경로 — 히스토리 기반 응답.
 
     토큰 단위 스트리밍 — get_stream_writer()는 /chat/stream처럼 custom 모드로 소비될
     때만 실제로 전송되고, /chat(ainvoke)처럼 스트리밍하지 않는 호출에서는 자동으로
@@ -217,7 +217,7 @@ async def research_node(state: AgentState, deps: SupervisorDeps) -> dict:
     tasks = state["tasks"]
     research_indices = [i for i, t in enumerate(tasks)
                         if t["agent"] == "research" and t["status"] == "pending"]
-    # Wave 15 — 객체가 아니라 '실행할 목록'을 검사한다 (not research_agent 버그의 수정판)
+    # 실행할 작업이 없으면 수집을 건너뛴다.
     if not research_indices:
         return {"events": state["events"] +
                 [{"type": "ResearchSkipped", "reason": "pending research task 0개"}]}
@@ -243,7 +243,7 @@ async def research_node(state: AgentState, deps: SupervisorDeps) -> dict:
 
 
 # 수집된 모니터링 결과(상태·알림 문구)를 보고 어떤 runbook이 맞는지 고른다. LLM에게
-# 다시 묻는 대신 코드 레벨 규칙으로 판단한다 — gate(Wave 6)·replan(Wave 7)과 같은 설계
+# 다시 묻는 대신 코드 레벨 규칙으로 판단한다 — gate·replan과 같은 설계
 # 원칙: 모델의 판단을 그대로 믿지 않고, 실측 데이터로 검증 가능한 결정은 코드가 내린다.
 _INCIDENT_TYPE_RULES = [
     ("latency", "high-latency"),
@@ -371,10 +371,10 @@ async def prepare_evidence_node(state: AgentState, deps: SupervisorDeps) -> dict
 
 @traceable(name="write_node")
 async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
-    """Wave 8/10a — 고품질 모델로 초안 작성 (1차는 의도적 저품질).
+    """고품질 모델로 초안 작성 (1차는 의도적 저품질).
 
     토큰마다 attempt 번호를 같이 실어 보낸다 — validate가 반려해 재작성(attempt 증가)
-    될 때 프론트가 새 말풍선으로 끊어서 보여줄 수 있게 하기 위함(Wave 8 재작성 루프를
+    될 때 프론트가 새 말풍선으로 끊어서 보여줄 수 있게 하기 위함(재작성 과정을
     그대로 노출)."""
     attempt = state.get("validation_attempts", 0) + 1
     writer = get_stream_writer()
@@ -469,7 +469,7 @@ def _after_validate(state: AgentState) -> str:
 
 def build_graph(deps: SupervisorDeps):
     g = StateGraph(AgentState)
-    node = lambda fn: partial(fn, deps=deps)   # Wave 13 — 명시적 의존성 주입
+    node = lambda fn: partial(fn, deps=deps)
     g.add_node("prepare_request", node(prepare_request_node))
     g.add_node("resolve_targets", node(resolve_targets_node))
     g.add_node("route", partial(route_node, deps=deps,

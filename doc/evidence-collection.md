@@ -68,7 +68,7 @@ PYTHONDONTWRITEBYTECODE=1 LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
 - `tests/test_app_runtime.py`: 앱 간 격리, 일반 응답·SSE·이력,
   조립 및 종료 실패 시 정리, 같은 태스크에서 시작·종료,
   로컬 추적 트리, 실제 MCP를 연결한 앱 통합 실행.
-- 기존 MCP 안전성 및 baseline 관련 테스트도 유지한다.
+- 기존 MCP 안전성과 모니터링 테스트도 유지한다.
 
 LangSmith 추적 테스트는 실제 추적 트리를 만들되 SDK 전송 지점은 대체한다.
 클라우드 평가 제출이나 유료 LLM 실행, 성능 재측정은 하지 않는다.

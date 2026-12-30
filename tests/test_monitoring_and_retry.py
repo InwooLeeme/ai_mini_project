@@ -1,4 +1,4 @@
-"""Baseline 준비 범위만 검증한다. 실모델·외부 추적 전송은 사용하지 않는다."""
+"""실제 MCP 서버의 모니터링 조회와 재시도 정책을 외부 모델 없이 검사한다."""
 import asyncio
 import unittest
 from types import SimpleNamespace
@@ -14,7 +14,7 @@ from agent.retry import with_retry
 
 class MonitoringTests(unittest.IsolatedAsyncioTestCase):
     async def test_monitoring_returns_fixed_values_over_real_mcp(self):
-        client = MCPClient(flaky_first_tool_call=False)
+        client = MCPClient()
         await client.start()
         try:
             expected = {
@@ -43,7 +43,7 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.stop()
 
-    async def test_default_client_does_not_force_first_failure(self):
+    async def test_healthy_call_needs_no_retry(self):
         client = MCPClient()
         await client.start()
         try:
@@ -55,31 +55,18 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.stop()
 
-    async def test_opt_in_failure_still_recovers_once(self):
-        client = MCPClient(flaky_first_tool_call=True)
-        await client.start()
-        try:
-            for expected_retries in (1, 0):
-                result, retries = await with_retry(
-                    client.call_tool, "get_monitoring_status",
-                    {"system_name": "web-01"}, base_delay=0)
-                self.assertEqual(result["system_name"], "web-01")
-                self.assertEqual(retries, expected_retries)
-        finally:
-            await client.stop()
-
-    async def test_existing_v2_graph_runs_with_real_mcp_and_fake_llms(self):
+    async def test_graph_runs_with_real_mcp_and_fake_llms(self):
         client = MCPClient()
         await client.start()
         try:
             deps = SupervisorDeps(
-                fast_llm=FastLLM("baseline-fast", 0.00015),
-                quality_llm=QualityLLM("baseline-quality", 0.005),
-                mcp=client, session_store=None, version="v2",
+                fast_llm=FastLLM("fast", 0.00015),
+                quality_llm=QualityLLM("quality", 0.005),
+                mcp=client, session_store=None,
                 evidence_collector=MCPEvidenceCollector(client))
             result = await build_graph(deps).ainvoke({
                 "query": "payments-service CPU 급증 진단",
-                "thread_id": "baseline-smoke",
+                "thread_id": "smoke",
                 "history": [], "events": [], "cost_usd": 0.0})
             self.assertEqual(result["route"], "incident")
             self.assertIn("payments-service", result["final"])

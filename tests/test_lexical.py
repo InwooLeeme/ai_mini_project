@@ -33,7 +33,7 @@ def corpus(size):
 def missed_cases(index):
     missed = []
     for name in ("rag-dataset.json", "rag-diagnostic-dataset.json"):
-        for case in json.loads((ROOT / "eval" / name).read_text(encoding="utf-8"))["cases"]:
+        for case in json.loads((ROOT / "tests/fixtures" / name).read_text(encoding="utf-8"))["cases"]:
             required = set(case.get("required_document_ids") or [])
             groups = {}
             for observation in case["input"].get("observations") or []:

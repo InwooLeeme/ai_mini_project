@@ -146,61 +146,9 @@ LangSmith에서 `prepare_evidence_node` 아래의 RAG와 분석 span 시작·종
 `selection` 시간에는 제목 조건 검사도 포함되고, 임베딩 호출은 계속 실행한다.
 검색 결과와 `RunbookRetrieved` 이벤트에 생략 사유·선택 방식이 함께 남는다.
 
-다음 명령은 기존 24건 입력을 변경하지 않고 항상 모델을 사용하는 방식과
-개선 방식을 비교한다.
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m eval.run_rag_evaluation \
-  --phase compare --repetitions 4 --output eval/results/rag-selector-comparison
-```
-
-동일한 메모리 색인·모델을 사용하고, 평가셋과 별도의 입력으로 수행한 워밍업 1회는
-채점에서 제외한다. 워밍업 입력·정책·시간과 평가 실행기 소스 해시를 manifest에 기록한다.
-워밍업은 선택 모델을 항상 호출하고 완료·실패 시 원래 정책을 복원한다.
-`compare`는 2 이상의 짝수 반복만 허용한다. 기본값 4회에서는 사례별로 각 방식이
-선행·후행을 각각 2회 수행한다. 방식별 정확도·단계별 평균 시간·호출 횟수를
-따로 저장한다. `model` 방식은 `explicit_title_selection=False`로 제목 검사만
-우회하며 기존 선택 모델을 호출한다. 이 스위치는 비교 실행용 생성 인자로 제공하고
-공유 앱 검색기의 설정을 요청마다 바꾸지 않는다.
-결과는 RAG 구성요소 시간이며 HTTP 요청 전체나 최종 답변 품질의 평가가 아니다.
-개발 중 공개된 소규모 회귀셋이므로 운영 정확도를 보장하는 수치로 해석하지 않는다.
-실행 순서를 균등하게 해도 모델 내부 캐시·장비 부하·열 상태까지 통제되는 것은 아니다.
-기존 평가셋은 변경하지 않는다. `tests/test_rag_selection_policy.py`는 별도로
+`tests/test_rag_selection_policy.py`는
 앱의 `data/monitoring.json`과 런북 원문을 읽어 복수 알림이 있는 제목 조회는 생략되고,
 동일한 데이터의 진단·추가 분석 질문은 모델 판단을 유지하는지 검증한다.
-
-## 일반 진단 질문의 입력 최적화 비교
-
-`eval/rag-diagnostic-dataset.json`은 기존 24건을 변경하지 않고 추가한 12건이다.
-앱의 고정 모니터링 프로필과 고정 시각을 사용하는 단일 장애·복합 장애·정상 상태·
-미지원 절차·불명확한 질문·가설·지시문 주입 사례를 포함한다. 실제 운영 데이터나
-독립적인 블라인드 평가셋으로 해석하면 안 된다.
-
-선택 지침 축약과 JSON 구조 공백 축소를 실험했으나, 전체 시간 개선과 정확도 유지
-기준을 함께 충족하지 못해 해당 변경은 채택하지 않았다. 모델·원문·선택 프롬프트와
-출력 검증 계약은 유지한다. 이후 복합 장애의 검색 후보 누락은 아래의 시스템별
-후보 합집합으로 개선한다. 입력 내 지시문에 의한 잘못된 선택은 별도 개선 대상이다.
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m eval.compare_rag_inputs \
-  --baseline-ref 9b16aad --repetitions 2 \
-  --candidate-file eval/results/rag-selector-inputs-20261020/measured-rag-v4.py \
-  --output eval/results/rag-input-recheck
-```
-
-비교 실행기는 지정한 로컬 Git 커밋과 로컬 후보 Python 소스의 선택기를 동일 색인에서
-교대로 호출한다. `--candidate-file`을 생략하면 현재 제품 코드를 비교하므로,
-원복 후 과거 실험을 재현할 때는 보존한 후보를 지정해야 한다. 측정 결과·후보 백업은
-커밋에서 제외되므로 다른 환경에서는 해당 후보 파일을 별도로 확보해야 한다.
-기준·후보·실행기 소스와 해시, 평가셋 해시, 모델·코퍼스 정보를 저장한다.
-채점에서 제외한 별도 입력의 준비 호출을 양쪽에 수행하고, 사례별 선행·후행 횟수가
-같도록 짝수 반복만 허용한다. 토큰 미측정은 0으로 채우지 않는다.
-
-결과는 기존 평가셋과 진단 평가셋을 분리해 확인한다. 완전 일치율뿐 아니라 필수 문서
-회수율·불필요한 문서 선택·미조회 정확도·실행 오류를 함께 확인해야 한다.
-명령의 성공 종료는 실행 완료를 뜻하며 정확도·성능 채택 기준 통과를 뜻하지 않는다.
-준비 호출과 첫 측정도 모델을 강제 해제한 cold start는 아니고, 내부 캐시·장비 부하는
-통제되지 않는다. 같은 질문의 연속 호출 결과를 일반 진단 전체의 개선으로 확대하지 않는다.
 
 ## 복수 시스템의 검색 후보 보존
 
@@ -241,8 +189,6 @@ gpt-4o-mini는 10회 모두 `network-timeout`만 골랐다. 그룹 중 하나라
 이 변경의 목적은 복합 장애의 근거 누락 방지다. 후보 원문이 늘면 선택 모델의
 입력 토큰과 시간이 늘 수 있다. 관측을 나눠도 필요한 문서가 각 검색의 상위 3개
 밖에 있으면 누락될 수 있으며, 후보 포함이 최종 선택의 정확성을 보장하지는 않는다.
-`eval.compare_rag_inputs`는 선택기만 비교하므로 이 검색 정책의 전후 비교에는
-기준·변경 버전의 `RunbookRetriever`를 각각 실행해야 한다.
 
 ## 런북이 많을 때의 설계
 
@@ -260,7 +206,7 @@ gpt-4o-mini는 10회 모두 `network-timeout`만 골랐다. 그룹 중 하나라
 | 영어 운영 용어를 한국어로 연결 | 알림은 영어, 런북은 한국어라 겹치는 단어가 없다 |
 | 후보가 10개 이하이면 전부 전달 | 적은 런북에서는 검색이 정답을 놓칠 이유를 만들지 않는다 |
 
-평가 질문 25개(`eval/rag-dataset.json`, `eval/rag-diagnostic-dataset.json` 중 정답 문서가 있는 것)에
+평가 질문 25개(`tests/fixtures`의 `rag-dataset.json`, `rag-diagnostic-dataset.json` 중 정답 문서가 있는 것)에
 다른 주제의 합성 런북을 섞어 측정했다. 정답 문서가 모두 후보 10개 안에 들어온 질문 수다.
 
 | 런북 수 | 정답이 후보에 포함 | 검색 시간 |
@@ -300,7 +246,6 @@ gpt-4o-mini는 10회 모두 `network-timeout`만 골랐다. 그룹 중 하나라
 | `agent/fake_llm.py` | 복수 문서·출처를 표시하는 테스트용 작성 모델 |
 | `agent/ollama_llm.py`, `agent/openai_llm.py` | 작성 프롬프트에 원문 출처와 조건 보존 지침 전달 |
 | `web_chat.html` | 기존 진행 목록에 검색한 런북 또는 근거 부족 표시 |
-| `eval/run_rag_evaluation.py` | 전후 동일 입력의 검색 측정과 원문 포함 결과 저장 |
 
 검색기를 주입하지 않은 `SupervisorDeps`와 `create_runtime(retriever_factory=None)`는
 기존 검색 방식의 비교·회귀 테스트 경로다.
@@ -360,7 +305,6 @@ PYTHONDONTWRITEBYTECODE=1 LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
 단위 테스트는 분할·순서·출처 보존, 잘못된 벡터, 후보 밖 ID,
 명시적 미채택, 오류 전파를 검사한다. 앱 테스트는 RAG 결과의 HTTP/SSE 연결,
 미조회 시 기존 문서로 대체하지 않는 동작과 시작 실패 시 자원 정리를 검사한다.
-실제 로컬 모델 검색 평가는 `eval/RAG_EVALUATION.md`에 따로 설명한다.
 
 이 변경은 런북 RAG에 한정된다. 최종 답변의 모든 주장에 대한 자동 사실 검증,
 시스템별 근거 연결 판정, 로그 조회, 전문 에이전트, LangSmith 클라우드 비교 평가는

@@ -32,7 +32,7 @@ def fake_llms():
     return "fake", FastLLM("test-fast", 0.00015), QualityLLM("test-quality", 0.005)
 
 
-def make_test_app(version="v2", store=None):
+def make_test_app(store=None):
     import server
     from agent.deps import SupervisorDeps
     from agent.evidence import CollectionResult, Evidence
@@ -56,7 +56,7 @@ def make_test_app(version="v2", store=None):
     backend, fast, quality = fake_llms()
     deps = SupervisorDeps(
         fast_llm=fast, quality_llm=quality, mcp=StubMCP(),
-        session_store=store, version=version, evidence_collector=FixedCollector(),
+        session_store=store, evidence_collector=FixedCollector(),
     )
     calls = []
 
@@ -65,7 +65,7 @@ def make_test_app(version="v2", store=None):
         calls.append("start")
         try:
             yield runtime.AgentRuntime(
-                deps=deps, graph=build_graph(deps) if version == "v2" else None,
+                deps=deps, graph=build_graph(deps),
                 llm_backend=backend,
             )
         finally:
@@ -91,7 +91,6 @@ def test_injected_apps_keep_history_and_health_isolated():
         assert h1["creation_count"] == h2["creation_count"] == 1
         assert h1["instance_id"] != h2["instance_id"]
         assert h1["fast_llm"] == "test-fast"
-        assert a.get("/version").json() == {"supervisor_version": "v2"}
         a.post("/chat", json={"message": "제 이름은 민수입니다", "thread_id": "same"})
         remembered = a.post("/chat", json={"message": "제 이름이 뭐예요?", "thread_id": "same"}).json()
         other = b.post("/chat", json={"message": "제 이름이 뭐예요?", "thread_id": "same"}).json()
@@ -167,7 +166,7 @@ def test_incident_stream_preserves_events_final_answer_and_history():
         assert normal["metadata"]["retry_count"] == 0
 
 
-def test_direct_stream_saves_history_and_legacy_routes_keep_their_contract():
+def test_direct_stream_saves_history():
     app, store, _ = make_test_app()
     with TestClient(app) as client:
         events = decode_sse(client.get("/chat/stream", params={"message": "제 이름은 민수입니다"}))
@@ -175,16 +174,6 @@ def test_direct_stream_saves_history_and_legacy_routes_keep_their_contract():
             "RouteDecided", "AnswerToken", "Finalize", "FinalAnswer",
         ]
         assert store.load("default")[-1]["content"] == events[-1]["reply"]
-    legacy, store, _ = make_test_app("v1")
-    with TestClient(legacy) as client:
-        response = client.post("/chat", json={"message": "안녕하세요"}).json()
-        assert response["metadata"]["supervisor_version"] == "v1"
-        assert response["metadata"]["route"] == "legacy"
-        events = decode_sse(client.get("/chat/stream", params={"message": "안녕하세요"}))
-        assert [e["type"] for e in events] == ["Legacy", "Finalize", "FinalAnswer"]
-        assert events[-1]["reply"] == response["reply"]
-        # v1 SSE의 기존 저장 동작은 이번 구조 변경에서 바꾸지 않는다.
-        assert len(store.load("default")) == 2
 
 
 @pytest.mark.parametrize("failure", ["none", "models", "graph", "body", "stop"])
@@ -203,7 +192,6 @@ def test_runtime_cleans_resources_on_success_and_failure(monkeypatch, failure):
             raise RuntimeError("그래프 조립 실패")
         return object()
 
-    monkeypatch.setenv("SUPERVISOR_VERSION", "v2")
     monkeypatch.setattr(runtime, "build_graph", graph)
 
     async def exercise():
@@ -267,7 +255,6 @@ def test_chat_trace_keeps_original_inputs_and_node_parentage(monkeypatch):
 def test_real_runtime_serves_chat_and_stream_and_closes_mcp(tmp_path, monkeypatch):
     from functools import partial
     import server
-    monkeypatch.setenv("SUPERVISOR_VERSION", "v2")
     app = server.create_app(runtime_factory=partial(
         runtime.create_runtime, llm_factory=fake_llms,
         session_store_factory=lambda: SqliteSessionStore(tmp_path / "session.db"),
@@ -344,7 +331,6 @@ def test_rag_index_failure_cleans_mcp_and_store(monkeypatch):
     async def broken_index(client):
         assert client is mcp
         raise TimeoutError("임베딩 연결 실패")
-    monkeypatch.setenv("SUPERVISOR_VERSION", "v2")
     async def exercise():
         async with runtime.create_runtime(
             mcp_factory=lambda: mcp, llm_factory=fake_llms,

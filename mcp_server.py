@@ -1,12 +1,10 @@
-"""all_total 통합 실습 — MCP Server (Wave 2 축).
+"""모니터링 수치와 런북을 제공하는 MCP 서버.
 
-Tool / Resource / Prompt 3대 capability를 모두 노출하는 실제 fastmcp 서버.
-FastAPI 백엔드(server.py)가 lifespan에서 이 파일을 subprocess(stdio)로 1회 기동해
-프로세스가 살아 있는 동안 재사용한다 (Wave 1 싱글턴 + Wave 2 표준화의 결합).
+server.py가 시작할 때 이 파일을 하위 프로세스(stdio)로 한 번 띄우고 종료할 때까지 재사용한다.
 
-- Tool    get_monitoring_status : baseline용 고정 모니터링 수치 조회
-- Resource runbook://incident-response/{incident_type} : URI로 식별되는 정적 문서
-- Prompt  incident_analysis_prompt : 여러 Tool을 조합하는 표준 진단 절차를 강제
+- Tool     get_monitoring_status: 시스템의 현재 수치와 알림 조회 (예제 데이터)
+- Resource runbook://incident-response/{incident_type}: 대응 절차 문서
+- Prompt   incident_analysis_prompt: 표준 진단 절차
 """
 import json
 from datetime import datetime
@@ -15,7 +13,7 @@ from pathlib import Path
 from fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-mcp = FastMCP(name="capstone-all-total-ops")
+mcp = FastMCP(name="incident-response-ops")
 
 DATA_DIR = Path(__file__).parent / "data"
 
