@@ -457,9 +457,11 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = Path(__file__).resolve().parents[1] / "mcp_server.py"
+            run_source = (f"import runpy, sys\nsys.path.insert(0, {str(source.parent)!r})\n"
+                          f"runpy.run_path({str(source)!r}, run_name='__main__')\n")
             for name in ("ops", "docs"):
                 body = (f"import os\nfrom pathlib import Path\nPath({str(root / (name + '.pid'))!r}).write_text(str(os.getpid()))\n")
-                body += (f"import runpy\nrunpy.run_path({str(source)!r}, run_name='__main__')\n" if name == "ops"
+                body += (run_source if name == "ops"
                          else "import time\ntime.sleep(60)\n")
                 (root / (name + ".py")).write_text(body)
             client = MCPClient(server_scripts={name: root / (name + ".py") for name in ("ops", "docs")}, timeout_seconds=10)
@@ -498,7 +500,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 pid = int((root / (name + ".pid")).read_text())
                 with self.assertRaises(ProcessLookupError): os.kill(pid, 0)
             await client.stop()
-            (root / "docs.py").write_text(f"import runpy\nrunpy.run_path({str(source)!r}, run_name='__main__')\n")
+            (root / "docs.py").write_text(run_source)
             client.timeout_seconds = 5
             await client.start()
             try:

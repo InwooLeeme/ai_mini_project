@@ -6,6 +6,13 @@ def display_time(value: str | None) -> str:
     return value.replace("T", " ")[:19] if value else "미확인"
 
 
+def usage_text(data: dict) -> str:
+    """응답이 없는 시스템의 0.0%는 측정값이 아니므로 수치로 전달하지 않는다."""
+    if data["status"] in ("down", "unknown"):
+        return "CPU·메모리 수치 없음"
+    return f"CPU {data['cpu_percent']}%, 메모리 {data['memory_percent']}%"
+
+
 def build_writer_prompt(query: str, collected: list[dict], feedback: str | None) -> tuple[str, str]:
     """근거의 순서와 표현을 보존하고 입력을 변경하지 않는 순수 함수다."""
     system = ("당신은 장애 대응 중인 운영자에게 답하는 ICT 운영 보고 작성자다. 수집된 사실만 사용해 "
@@ -25,7 +32,7 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
         if c["source"] == "monitoring":
             d = c["data"]
             facts.append(f"- 모니터링 {d['system_name']}: 상태={d['status']}, "
-                         f"CPU {d['cpu_percent']}%, 메모리 {d['memory_percent']}%, "
+                         f"{usage_text(d)}, "
                          f"조회 시각={display_time(d.get('last_checked'))}, 알림 {len(d['alerts'])}건 {d['alerts']}")
         elif c["source"] == "runbook":
             facts.append(f"- runbook 참고 절차 (실행 결과 아님), 출처: {c.get('uri', '(기존 문서)')}\n{c['data'].strip()}")

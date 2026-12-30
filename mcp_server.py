@@ -2,16 +2,16 @@
 
 server.py가 시작할 때 이 파일을 하위 프로세스(stdio)로 한 번 띄우고 종료할 때까지 재사용한다.
 
-- Tool     get_monitoring_status: 시스템의 현재 수치와 알림 조회 (예제 데이터)
+- Tool     get_monitoring_status: 시스템의 현재 수치와 알림 조회 (예제 파일 또는 Prometheus)
 - Resource runbook://incident-response/{incident_type}: 대응 절차 문서
 - Prompt   incident_analysis_prompt: 표준 진단 절차
 """
-import json
-from datetime import datetime
 from pathlib import Path
 
 from fastmcp import FastMCP
 from pydantic import BaseModel, Field
+
+from agent.monitoring import fetch_status
 
 mcp = FastMCP(name="incident-response-ops")
 
@@ -20,7 +20,7 @@ DATA_DIR = Path(__file__).parent / "data"
 
 class SystemStatus(BaseModel):
     system_name: str = Field(description="시스템 이름")
-    status: str = Field(description="상태: healthy / degraded / down")
+    status: str = Field(description="상태: healthy / degraded / down / unknown")
     cpu_percent: float = Field(description="CPU 사용률 (%)")
     memory_percent: float = Field(description="메모리 사용률 (%)")
     last_checked: str = Field(description="마지막 체크 시각 (ISO 8601)")
@@ -28,25 +28,9 @@ class SystemStatus(BaseModel):
 
 
 @mcp.tool()
-def get_monitoring_status(system_name: str) -> SystemStatus:
-    """고정 샘플의 모니터링 수치를 조회합니다. last_checked는 실제 조회 시각입니다."""
-    monitoring_data = json.loads((DATA_DIR / "monitoring.json").read_text(encoding="utf-8"))
-    if system_name not in monitoring_data:
-        return SystemStatus(
-            system_name=system_name, status="unknown",
-            cpu_percent=0.0, memory_percent=0.0,
-            last_checked=datetime.now().isoformat(),
-            alerts=[f"System '{system_name}' not found in monitoring"],
-        )
-    data = monitoring_data[system_name]
-    return SystemStatus(
-        system_name=system_name,
-        status=data["status"],
-        cpu_percent=round(data["cpu_base"], 1),
-        memory_percent=round(data["memory_base"], 1),
-        last_checked=datetime.now().isoformat(timespec="microseconds"),
-        alerts=data.get("alerts", []),
-    )
+async def get_monitoring_status(system_name: str) -> SystemStatus:
+    """시스템의 현재 상태, CPU·메모리 사용률, 활성 알림을 조회합니다."""
+    return SystemStatus(**await fetch_status(system_name))
 
 
 @mcp.resource("runbook://incident-response/{incident_type}")

@@ -6,10 +6,10 @@ import re
 import time
 
 from .llm_roles import ReviewModel
-from .writer import display_time
+from .writer import display_time, usage_text
 
 # rule_issues의 판정이 달라지면 올린다. 통과율이 달라지므로 기록을 이전 버전과 나눠야 한다.
-RULES_VERSION = 2
+RULES_VERSION = 3
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['checks'],
@@ -286,6 +286,8 @@ def _numeric_issues(draft, obs):
             # 표는 열 제목이 시스템을 정하므로 앞 문장의 시스템으로 귀속하면 맞는 값도 틀리게 본다.
             continue  # 대상이 불명확한 주장은 기존 의미 검토에서 판단한다.
         data = obs[current]
+        # 알림은 울린 시점의 값을 반올림해 적으므로 현재 관측값과 다를 수 있다. 그대로 인용하면 맞는 값이다.
+        alerted = {(m[1].lower() == 'cpu', float(m[2])) for alert in data.get('alerts', []) for m in METRIC.finditer(alert)}
         for match in METRIC.finditer(part):
             prefix = part[:match.start()]
             # 사용자의 과거 제보 수치를 현재 관측과 억지로 같게 만들지 않는다.
@@ -298,6 +300,8 @@ def _numeric_issues(draft, obs):
                 continue
             if THRESHOLD.match(suffix) or re.match(r'\s*(?:이면|라면|일\s*때)', suffix):
                 continue  # 규칙/가정의 임계값을 현재 관측값으로 오인하지 않는다.
+            if (match[1].lower() == 'cpu', float(match[2])) in alerted and re.search(r'알림|경고|alert', prefix, re.I):
+                continue
             if float(match[2]) != data[metric]:
                 issues.append(Issue('numeric', match[0], f'{current} {metric}={data[metric]}',
                                     '현재 관측값을 해당 시스템의 값으로 수정하고 임계값·가정과 구분하세요.'))
@@ -458,8 +462,8 @@ def limited_answer(collected, targets, *,
     for target in targets or list(obs):
         d = obs.get(target)
         if d:
-            lines.append(f"- {target}: 상태={d['status']}, CPU {d['cpu_percent']}%, "
-                         f"메모리 {d['memory_percent']}%, 조회 시각={display_time(d.get('last_checked'))}")
+            lines.append(f"- {target}: 상태={d['status']}, {usage_text(d)}, "
+                         f"조회 시각={display_time(d.get('last_checked'))}")
             alerts = d.get('alerts', [])
             if alerts:
                 lines.append('  모니터링 알림 원문(시계열 검증·원인 판단은 추가 확인 필요):')

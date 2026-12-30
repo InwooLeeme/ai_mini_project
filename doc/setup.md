@@ -82,6 +82,9 @@ python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발
 |---|---|---|
 | `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` / `claude` |
 | `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai` / `claude`. `claude`는 임베딩 대신 키워드 검색으로 후보를 찾으며, `claude`로 답변할 때의 기본값. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
+| `MONITORING_BACKEND` | `file` | 모니터링 수치: `file`(예제 파일) / `prometheus`(실시간 값). 조회에 실패해도 예제 값으로 대신하지 않음 |
+| `PROMETHEUS_URL` | `http://127.0.0.1:9090` | Prometheus 주소 |
+| `PROMETHEUS_SERVICES` | `payments-service,cache-service` | Prometheus에서 진단할 수 있는 시스템 이름. 지표의 `service` 라벨과 같아야 함 |
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
 | `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·일반 대화·비교 분석 / Writer 모델 |
