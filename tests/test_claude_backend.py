@@ -167,7 +167,7 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
         keys = body["output_config"]["format"]["schema"]["properties"]
         return httpx.Response(200, json=message(
             '{"route":"incident","needs_analysis":false}' if "route" in keys
-            else '{"needs_analysis":false,"tasks":[]}' if "tasks" in keys else review_reply()))
+            else review_reply()))
     requests = respond(reply)
     fixture_app, _, _ = make_test_app()
     app = server.create_app(runtime_factory=partial(
@@ -179,4 +179,4 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
         assert client.get("/health").json()["quality_llm"] == "claude:claude-sonnet-5-6"
     assert [e["delta"] for e in items if e["type"] == "AnswerToken"] == [draft[:10], draft[10:]]
     assert items[-1] == {"type": "FinalAnswer", "reply": draft, "validation_status": "passed"}
-    assert len(requests) == 4
+    assert len(requests) == 3
