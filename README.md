@@ -112,6 +112,17 @@ python -m evaluation.run_report
 
 비용은 토큰 수에 `agent/run_metrics.py`의 단가를 곱한 값입니다. 실제 청구액은 Claude Console에서 확인합니다.
 
+### 답변 검증 시험
+
+실제로 통과했던 답변에 오류를 하나씩 심어, 검증이 틀린 답변을 막고 맞는 답변은 통과시키는지 시험합니다.
+
+```bash
+python -m evaluation.verifier_check        # 문항 수와 예상 비용만 확인 (모델 호출 없음)
+python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발생
+```
+
+`.env`의 `LLM_BACKEND`와 검증 모델 설정을 사용합니다. 비용이 `--max-usd`(기본 $1)에 닿으면 다음 문항을 보내지 않습니다. 문항은 `evaluation/fixtures/verifier-check.json`에 있고, 결과는 Git에서 제외된 `evaluation/results/`에 저장됩니다.
+
 ## 설정
 
 `.env` 또는 실행 환경 변수로 지정합니다. 비워 두면 기본값을 사용합니다.

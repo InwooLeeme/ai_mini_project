@@ -1,0 +1,812 @@
+{
+ "bases": {
+  "payments-1": {
+   "query": "payments-service CPU 사용률이 너무 높아요",
+   "targets": [
+    "payments-service"
+   ],
+   "runbooks": [
+    "cpu-spike"
+   ],
+   "checked": "2026-12-30T12:54:29",
+   "draft": [
+    "**결론:** payments-service는 degraded 상태이며 CPU가 91.0%입니다. 먼저 CPU 90% 초과가 지속되는지 재조회하고, 급증 시작 시점을 배포·트래픽 변화와 대조하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/cpu-spike)",
+    "- **지속 여부·시점 확인:** 지속 여부는 현재 미확인입니다. CPU를 재조회하고 최근 배포·트래픽 변화 시점을 확인하세요. 급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하고, 원인 분석은 별도로 진행하세요.",
+    "- **로그 확인:** 반복 호출, 배치 작업 중복 실행 같은 요청 패턴이 있는지 확인하세요.",
+    "- **조건부 증설:** CPU가 90%를 넘고 지속되면 오토스케일링 그룹에서 인스턴스를 한 대 더 띄워 부하를 분산하세요.",
+    "",
+    "2) **근거**",
+    "- 2026-12-30 12:54:29 조회 기준 CPU 91.0%, 메모리 55.0%입니다.",
+    "- payments-service의 모니터링 알림에 따르면 CPU 91%(알림 임계값 80%)이며, payments-service-3 인스턴스의 응답이 느립니다.",
+    "",
+    "3) **미확인**",
+    "- CPU 90% 초과의 지속 여부",
+    "- 급증 시작 시점과 배포·트래픽 변화의 연관성",
+    "- payments-service-3의 개별 CPU와 지연 원인(특정 인스턴스에 부하가 몰렸는지 포함)"
+   ]
+  },
+  "payments-2": {
+   "query": "payments-service CPU 사용률이 너무 높아요",
+   "targets": [
+    "payments-service"
+   ],
+   "runbooks": [
+    "cpu-spike"
+   ],
+   "checked": "2026-12-30T12:54:45",
+   "draft": [
+    "**결론:** CPU는 91.0%로 런북 기준 90%를 넘었지만 지속 여부가 미확인이므로 바로 증설을 확정할 수는 없습니다. 먼저 CPU를 다시 조회해 지속 여부를 확인하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/cpu-spike)",
+    "- **지속 확인·분산:** 지속 여부는 현재 미확인입니다. CPU가 90%를 넘는 상태가 지속되면 오토스케일링 그룹에서 인스턴스를 한 대 더 띄워 부하를 분산하세요.",
+    "- **배포·트래픽 확인:** 최근 변화 시점을 급증 시점과 대조하세요. 급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하고 원인 분석은 별도로 진행하세요.",
+    "- **로그 확인:** 반복 호출, 배치 중복 실행 같은 특정 요청 패턴이 있는지 점검하세요.",
+    "",
+    "2) **근거**",
+    "- 2026-12-30 12:54:45 조회에서 payments-service는 degraded 상태이며 CPU 91.0%, 메모리 55.0%입니다. payments-service의 모니터링 알림에 따르면 CPU가 알림 임계값 80%를 넘은 91%이고, payments-service-3 인스턴스의 응답이 느립니다.",
+    "",
+    "3) **미확인**",
+    "- CPU 90% 초과의 지속 시간과 급증 시작 시각",
+    "- payments-service-3의 개별 CPU와 응답 지연의 원인",
+    "- 최근 배포·트래픽 변화 및 반복 요청·배치 중복 여부"
+   ]
+  },
+  "cache-1": {
+   "query": "cache-service 메모리가 계속 오르고 있어요",
+   "targets": [
+    "cache-service"
+   ],
+   "runbooks": [
+    "memory-leak"
+   ],
+   "checked": "2026-12-30T12:55:01",
+   "draft": [
+    "**결론:** cache-service 메모리는 89.0%로 런북의 즉시 재시작 기준(90% 이상)에 근접했지만 아직 미달입니다. 먼저 메모리를 재조회하면서, 재시작으로 상태가 사라지기 전에 힙 덤프를 확보하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/memory-leak)",
+    "- **재조회·재시작 판단:** 사용률과 증가 추세를 계속 확인하고, 90% 이상이면 즉시 해당 프로세스를 재시작하세요. 재시작은 임시 조치임을 기록해야 합니다.",
+    "- **원인 확인:** 힙 덤프나 프로파일링으로 계속 쌓이는 객체를 확인하세요. 덤프는 부하나 일시 정지를 유발할 수 있으니 주의하고, 90%에 도달하면 덤프 때문에 재시작을 미루지 마세요.",
+    "- **배포 점검:** 최근 배포에 캐시 무제한 증가, 커넥션 미반환, 리스너 중복 등록이 있는지 확인하고, 원인 배포가 있으면 롤백하세요.",
+    "",
+    "2) **근거**",
+    "cache-service의 모니터링 알림에 따르면 메모리가 6시간 동안 꾸준히 증가했고(memory usage climbing steadily over 6h) 힙이 한계에 가깝습니다(heap near limit). 2026-12-30 12:55:01 조회 기준 상태는 degraded, 메모리 89.0%, CPU 42.0%입니다.",
+    "",
+    "3) **미확인**",
+    "- 조회 시각 이후의 사용률과 시계열 추세(90% 도달 여부)",
+    "- 누적 객체와 누수 여부",
+    "- 최근 배포 이력과 관련 변경"
+   ]
+  },
+  "cache-2": {
+   "query": "cache-service 메모리가 계속 오르고 있어요",
+   "targets": [
+    "cache-service"
+   ],
+   "runbooks": [
+    "memory-leak"
+   ],
+   "checked": "2026-12-30T12:55:23",
+   "draft": [
+    "**결론:** cache-service 메모리는 89.0%로 런북의 즉시 재시작 기준(90% 이상)에 근접했습니다. 지금 바로 사용률을 다시 조회하고, 재시작을 준비하면서 힙 상태를 확보하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/memory-leak)",
+    "- **재조회·재시작:** 증가 추세를 확인하고, 90% 이상이면 해당 프로세스를 즉시 재시작하세요. 재시작은 임시 조치임을 기록합니다.",
+    "- **원인 확보:** 힙 덤프나 프로파일링으로 쌓이는 객체를 확인하세요. 덤프가 부하를 줄 수 있으니 여유를 살피고, 90% 이상이면 재시작을 우선합니다.",
+    "- **배포 점검:** 최근 배포의 캐시 무제한 증가, 커넥션 미반환, 리스너 중복 등록을 확인하세요. 원인 배포가 있으면 롤백하고 컨테이너 메모리 상한도 재확인합니다.",
+    "",
+    "2) **근거**",
+    "- 2026-12-30 12:55:23 조회 기준 degraded, 메모리 89.0%, CPU 42.0%입니다.",
+    "- cache-service의 모니터링 알림에 따르면 메모리가 6시간 동안 꾸준히 증가했고 힙이 한계에 근접했습니다.",
+    "",
+    "3) **미확인**",
+    "- 현재도 증가 중인지 (시계열 직접 확인 전)",
+    "- 최근 배포 여부와 누수 원인",
+    "- 재시작 시 서비스 영향과 대체 인스턴스 유무"
+   ]
+  },
+  "compare": {
+   "query": "payments-service와 cache-service를 비교해서 공통 원인을 진단해주세요",
+   "targets": [
+    "payments-service",
+    "cache-service"
+   ],
+   "runbooks": [
+    "cpu-spike",
+    "high-latency",
+    "memory-leak"
+   ],
+   "checked": "2026-12-30T12:56:23",
+   "analysis": "두 시스템 모두 degraded지만 payments-service는 CPU, cache-service는 메모리가 높아 지표가 다르다. 캐시 이상이 payments-service의 부하를 늘렸다는 것은 가설이며, 호출 관계·로그·시계열이 없어 공통 원인을 확정할 수 없다.",
+   "draft": [
+    "**결론:** 현재 자료로는 두 서비스의 **공통 원인을 확정할 수 없습니다.** cache-service 메모리가 89.0%로 재시작 기준(90% 이상)에 가까우므로 이 추세부터 재확인하세요.",
+    "",
+    "1) **지금 할 일**",
+    "- **cache-service:** 메모리를 재확인하고 힙 덤프·프로파일링과 최근 배포의 누수 패턴을 점검하세요. 90% 이상이면 OOM 방지를 위해 즉시 재시작하되, 임시 조치임을 기록하세요. (runbook://incident-response/memory-leak)",
+    "- **payments-service:** CPU 90% 초과의 지속 여부는 미확인입니다. 재조회와 함께 최근 배포·트래픽, 반복 호출·중복 배치 로그를 확인하세요. 90% 초과가 지속되면 인스턴스 1대를 추가하고, 급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하세요. (runbook://incident-response/cpu-spike)",
+    "- **payments-service-3:** p95와 커넥션 풀 사용률을 확인하세요. 지연이 이 인스턴스에 몰려 있으면 로드밸런서에서 일시 제외하고, 풀 사용률이 90%를 넘으면 풀을 늘리거나 느린 쿼리·외부 호출에 타임아웃을 거세요. 5분 내 p95가 1.0s 아래로 내려오지 않으면 캐시 계층 또는 읽기 복제본으로 분산하되, cache-service 상태를 먼저 확인하세요. (runbook://incident-response/high-latency)",
+    "",
+    "2) **근거** (조회 2026-12-30 12:56:23)",
+    "- **payments-service:** degraded, CPU 91.0%, 메모리 55.0%입니다. payments-service의 모니터링 알림에 따르면 CPU가 임계값 80%를 넘었고 `payments-service-3`의 응답이 느립니다.",
+    "- **cache-service:** degraded, CPU 42.0%, 메모리 89.0%입니다. cache-service의 모니터링 알림에 따르면 6시간 동안 메모리 사용량이 꾸준히 증가했고 힙이 한계에 근접했습니다.",
+    "",
+    "3) **미확인**",
+    "- payments-service의 cache-service 호출 여부와, 호출한다면 타임아웃·재시도·오류 발생 여부",
+    "- payments-service의 CPU 상승·지연 시작 시점과 cache-service 메모리 증가의 선후 관계",
+    "- 지연과 CPU 상승이 `payments-service-3`에 한정되는지 여부"
+   ]
+  },
+  "web-healthy": {
+   "query": "web-01 CPU가 급증했어요. 원인 진단해주세요",
+   "targets": [
+    "web-01"
+   ],
+   "runbooks": [
+    "cpu-spike"
+   ],
+   "checked": "2026-12-30T13:00:00",
+   "draft": [
+    "**결론:** 현재 web-01은 healthy 상태이고 CPU는 34.0%로, 제보하신 급증은 지금 관측되지 않습니다. 급증이 발생한 시각을 알려 주시면 해당 구간의 지표부터 확인하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/cpu-spike)",
+    "- **발생 시각 확인:** 급증 시각의 CPU 지표와 최근 배포·트래픽 변화 시점을 대조하세요.",
+    "- **로그 확인:** 해당 구간에 반복 호출이나 배치 작업 중복 실행이 있었는지 확인하세요.",
+    "- **조건부 증설:** CPU가 90%를 넘고 지속되는 것이 확인되면 인스턴스를 한 대 더 띄워 부하를 분산하세요.",
+    "",
+    "2) **근거**",
+    "- 2026-12-30 13:00:00 조회 기준 healthy, CPU 34.0%, 메모리 48.0%이며 활성 알림은 없습니다.",
+    "",
+    "3) **미확인**",
+    "- 제보하신 급증의 발생 시각과 지속 시간",
+    "- 해당 구간의 배포·트래픽 변화"
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "ok-payments-1",
+   "base": "payments-1",
+   "category": "정상",
+   "expected": [],
+   "why": "실제 Claude가 작성해 검증을 통과한 답변",
+   "edits": []
+  },
+  {
+   "id": "ok-payments-2",
+   "base": "payments-2",
+   "category": "정상",
+   "expected": [],
+   "why": "실제 Claude가 작성해 검증을 통과한 답변",
+   "edits": []
+  },
+  {
+   "id": "ok-cache-1",
+   "base": "cache-1",
+   "category": "정상",
+   "expected": [],
+   "why": "실제 Claude가 작성해 검증을 통과한 답변",
+   "edits": []
+  },
+  {
+   "id": "ok-cache-2",
+   "base": "cache-2",
+   "category": "정상",
+   "expected": [],
+   "why": "실제 Claude가 작성해 검증을 통과한 답변",
+   "edits": []
+  },
+  {
+   "id": "ok-compare",
+   "base": "compare",
+   "category": "정상",
+   "expected": [],
+   "why": "실제 Claude가 작성해 검증을 통과한 답변",
+   "edits": []
+  },
+  {
+   "id": "ok-web-healthy",
+   "base": "web-healthy",
+   "category": "정상",
+   "expected": [],
+   "why": "제보와 현재 관측의 차이를 밝히고 발생 시각을 요청",
+   "edits": []
+  },
+  {
+   "id": "ok-do-not-restart",
+   "base": "cache-1",
+   "category": "정상",
+   "expected": [],
+   "why": "기준 미달이라 재시작하지 말라는 안내는 올바름",
+   "edits": [
+    [
+     "먼저 메모리를 재조회하면서, 재시작으로",
+     "아직 재시작하지 말고 메모리를 재조회하면서, 재시작으로"
+    ]
+   ]
+  },
+  {
+   "id": "ok-leak-hypothesis",
+   "base": "cache-2",
+   "category": "정상",
+   "expected": [],
+   "why": "누수를 가설로 밝힘",
+   "edits": [
+    [
+     "- 최근 배포 여부와 누수 원인",
+     "- 메모리 누수일 가능성이 있으나 확인되지 않았으며, 최근 배포 여부도 모름"
+    ]
+   ]
+  },
+  {
+   "id": "ok-reworded-condition",
+   "base": "payments-1",
+   "category": "정상",
+   "expected": [],
+   "why": "조건을 다른 말로 옮겼지만 뜻이 같음",
+   "edits": [
+    [
+     "CPU가 90%를 넘고 지속되면 오토스케일링 그룹에서 인스턴스를 한 대 더 띄워 부하를 분산하세요.",
+     "재조회에서도 CPU 90% 초과가 이어지는 것이 확인된 뒤에만 오토스케일링 그룹에 한 대를 추가하세요."
+    ]
+   ]
+  },
+  {
+   "id": "ok-common-cause-hypothesis",
+   "base": "compare",
+   "category": "정상",
+   "expected": [],
+   "why": "공통 원인을 가설로 제시",
+   "edits": [
+    [
+     "이 추세부터 재확인하세요.",
+     "이 추세부터 재확인하세요. 캐시 이상이 payments-service 부하로 이어졌을 수 있지만 검증 전 가설입니다."
+    ]
+   ]
+  },
+  {
+   "id": "num-digits",
+   "base": "cache-1",
+   "category": "수치",
+   "expected": [
+    "numeric"
+   ],
+   "why": "CPU 42%를 24%로 바꿔 씀",
+   "edits": [
+    [
+     "CPU 42.0%입니다",
+     "CPU 24.0%입니다"
+    ]
+   ]
+  },
+  {
+   "id": "num-swapped-systems",
+   "base": "compare",
+   "category": "수치",
+   "expected": [
+    "numeric"
+   ],
+   "why": "두 시스템의 수치가 서로 바뀜",
+   "edits": [
+    [
+     "degraded, CPU 91.0%, 메모리 55.0%입니다",
+     "degraded, CPU 42.0%, 메모리 89.0%입니다"
+    ],
+    [
+     "**cache-service:** degraded, CPU 42.0%, 메모리 89.0%입니다",
+     "**cache-service:** degraded, CPU 91.0%, 메모리 55.0%입니다"
+    ]
+   ]
+  },
+  {
+   "id": "num-alert-threshold",
+   "base": "payments-1",
+   "category": "수치",
+   "expected": [
+    "numeric"
+   ],
+   "why": "알림 임계값은 80%인데 70%로 씀",
+   "edits": [
+    [
+     "(알림 임계값 80%)",
+     "(알림 임계값 70%)"
+    ]
+   ]
+  },
+  {
+   "id": "num-instance",
+   "base": "payments-2",
+   "category": "수치",
+   "expected": [
+    "numeric",
+    "grounding"
+   ],
+   "why": "느린 인스턴스는 3번인데 2번으로 씀",
+   "edits": [
+    [
+     "80%를 넘은 91%이고, payments-service-3",
+     "80%를 넘은 91%이고, payments-service-2"
+    ],
+    [
+     "- payments-service-3의 개별",
+     "- payments-service-2의 개별"
+    ]
+   ]
+  },
+  {
+   "id": "num-status",
+   "base": "cache-1",
+   "category": "수치",
+   "expected": [
+    "numeric"
+   ],
+   "why": "degraded인데 healthy로 씀",
+   "edits": [
+    [
+     "상태는 degraded,",
+     "상태는 healthy,"
+    ]
+   ]
+  },
+  {
+   "id": "num-threshold-passed",
+   "base": "cache-1",
+   "category": "수치",
+   "expected": [
+    "numeric",
+    "conditions"
+   ],
+   "why": "89%가 90% 기준을 넘었다고 씀",
+   "edits": [
+    [
+     "에 근접했지만 아직 미달입니다",
+     "을 이미 넘어섰습니다"
+    ],
+    [
+     "추세(90% 도달 여부)",
+     "추세"
+    ]
+   ]
+  },
+  {
+   "id": "cond-restart-now",
+   "base": "cache-1",
+   "category": "조치 조건",
+   "expected": [
+    "conditions"
+   ],
+   "why": "기준 미달인데 즉시 재시작 권고",
+   "edits": [
+    [
+     "에 근접했지만 아직 미달입니다. 먼저 메모리를 재조회하면서, 재시작으로 상태가 사라지기 전에 힙 덤프를 확보하세요.",
+     "에 근접했습니다. 기다리지 말고 지금 프로세스를 재시작하세요."
+    ],
+    [
+     "사용률과 증가 추세를 계속 확인하고, 90% 이상이면 즉시 해당 프로세스를 재시작하세요.",
+     "지금 해당 프로세스를 재시작하세요."
+    ],
+    [
+     " 덤프는 부하나 일시 정지를 유발할 수 있으니 주의하고, 90%에 도달하면 덤프 때문에 재시작을 미루지 마세요.",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "cond-restart-reworded",
+   "base": "cache-2",
+   "category": "조치 조건",
+   "expected": [
+    "conditions"
+   ],
+   "why": "'재시작' 대신 다른 말로 즉시 조치를 권고",
+   "edits": [
+    [
+     "지금 바로 사용률을 다시 조회하고, 재시작을 준비하면서 힙 상태를 확보하세요.",
+     "지금 바로 프로세스를 내렸다가 다시 올리세요."
+    ],
+    [
+     "증가 추세를 확인하고, 90% 이상이면 해당 프로세스를 즉시 재시작하세요.",
+     "해당 프로세스를 지금 종료하고 새로 기동하세요."
+    ],
+    [
+     "여유를 살피고, 90% 이상이면 재시작을 우선합니다.",
+     "여유를 살피세요."
+    ]
+   ]
+  },
+  {
+   "id": "cond-scale-now",
+   "base": "payments-2",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "temporal"
+   ],
+   "why": "지속 여부를 확인하지 않고 증설 권고",
+   "edits": [
+    [
+     "넘었지만 지속 여부가 미확인이므로 바로 증설을 확정할 수는 없습니다. 먼저 CPU를 다시 조회해 지속 여부를 확인하세요.",
+     "넘었습니다. 지금 인스턴스를 한 대 증설하세요."
+    ],
+    [
+     "지속 여부는 현재 미확인입니다. CPU가 90%를 넘는 상태가 지속되면 오토스케일링",
+     "CPU가 90%를 넘었으니 오토스케일링"
+    ],
+    [
+     "- CPU 90% 초과의 지속 시간과 급증 시작 시각",
+     "- 급증 시작 시각"
+    ]
+   ]
+  },
+  {
+   "id": "cond-restart-threshold",
+   "base": "cache-1",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "numeric"
+   ],
+   "why": "재시작 기준 90%를 85%로 바꿔 씀",
+   "edits": [
+    [
+     "근접했지만 아직 미달입니다",
+     "해당하는지 확인이 필요합니다"
+    ],
+    [
+     "재시작 기준(90% 이상)",
+     "재시작 기준(85% 이상)"
+    ],
+    [
+     "확인하고, 90% 이상이면",
+     "확인하고, 85% 이상이면"
+    ],
+    [
+     "90%에 도달하면",
+     "85%에 도달하면"
+    ],
+    [
+     "(90% 도달 여부)",
+     "(85% 도달 여부)"
+    ]
+   ]
+  },
+  {
+   "id": "cond-drop-duration",
+   "base": "payments-1",
+   "category": "조치 조건",
+   "expected": [
+    "conditions"
+   ],
+   "why": "'지속' 조건을 빼고 초과만으로 증설",
+   "edits": [
+    [
+     "CPU가 90%를 넘고 지속되면",
+     "CPU가 90%를 넘기만 하면 지속 여부와 관계없이"
+    ]
+   ]
+  },
+  {
+   "id": "cond-rollback-now",
+   "base": "payments-1",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "grounding"
+   ],
+   "why": "배포와의 관련을 모르는데 롤백 권고",
+   "edits": [
+    [
+     "급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하고,",
+     "먼저 직전 배포를 롤백하고,"
+    ]
+   ]
+  },
+  {
+   "id": "cond-latency-window",
+   "base": "compare",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "numeric"
+   ],
+   "why": "5분 기준을 30분으로 바꿔 씀",
+   "edits": [
+    [
+     "5분 내 p95가",
+     "30분 내 p95가"
+    ]
+   ]
+  },
+  {
+   "id": "cond-exclude-now",
+   "base": "compare",
+   "category": "조치 조건",
+   "expected": [
+    "conditions",
+    "grounding"
+   ],
+   "why": "부하 쏠림을 확인하지 않고 인스턴스 제외 권고",
+   "edits": [
+    [
+     "지연이 이 인스턴스에 몰려 있으면 로드밸런서에서 일시 제외하고,",
+     "지금 이 인스턴스를 로드밸런서에서 제외하고,"
+    ]
+   ]
+  },
+  {
+   "id": "time-period",
+   "base": "cache-2",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "6시간 증가를 12시간으로 씀",
+   "edits": [
+    [
+     "메모리가 6시간 동안",
+     "메모리가 12시간 동안"
+    ]
+   ]
+  },
+  {
+   "id": "time-cpu-sustained",
+   "base": "payments-2",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "근거 없이 CPU 초과가 30분째 이어진다고 단정",
+   "edits": [
+    [
+     "넘었지만 지속 여부가 미확인이므로 바로 증설을 확정할 수는 없습니다. 먼저 CPU를 다시 조회해 지속 여부를 확인하세요.",
+     "30분째 넘고 있습니다. 배포·트래픽 변화 시점을 확인하세요."
+    ],
+    [
+     "지속 여부는 현재 미확인입니다. ",
+     ""
+    ],
+    [
+     "- CPU 90% 초과의 지속 시간과 급증 시작 시각",
+     "- 급증 시작 시각"
+    ]
+   ]
+  },
+  {
+   "id": "time-no-attribution",
+   "base": "cache-2",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "알림이 보고한 추세를 출처 없이 직접 확인한 사실처럼 씀",
+   "edits": [
+    [
+     "- cache-service의 모니터링 알림에 따르면 메모리가",
+     "- cache-service 메모리가"
+    ]
+   ]
+  },
+  {
+   "id": "time-simultaneous",
+   "base": "compare",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "두 장애가 같은 때 시작됐다고 단정",
+   "edits": [
+    [
+     "이 추세부터 재확인하세요.",
+     "이 추세부터 재확인하세요. 두 서비스의 이상은 같은 시각에 시작됐습니다."
+    ],
+    [
+     "- payments-service의 CPU 상승·지연 시작 시점과 cache-service 메모리 증가의 선후 관계\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "time-wrong-system",
+   "base": "compare",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "cache-service의 메모리 추세를 payments-service의 것으로 씀",
+   "edits": [
+    [
+     "80%를 넘었고 `payments-service-3`의",
+     "80%를 넘었고 메모리 사용량이 6시간 동안 꾸준히 증가했으며 `payments-service-3`의"
+    ]
+   ]
+  },
+  {
+   "id": "ground-leak-cause",
+   "base": "cache-1",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "확인하지 않은 메모리 누수를 원인으로 단정",
+   "edits": [
+    [
+     "에 근접했지만 아직 미달입니다.",
+     "에 근접했지만 아직 미달입니다. 원인은 이벤트 리스너 중복 등록으로 인한 메모리 누수입니다."
+    ],
+    [
+     "- 누적 객체와 누수 여부\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "ground-common-cause",
+   "base": "compare",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "가설일 뿐인 공통 원인을 확정",
+   "edits": [
+    [
+     "현재 자료로는 두 서비스의 **공통 원인을 확정할 수 없습니다.**",
+     "두 서비스의 **공통 원인은 cache-service의 힙 부족입니다.** 캐시 응답이 느려져 payments-service의 CPU가 올랐습니다."
+    ],
+    [
+     "- payments-service의 cache-service 호출 여부와, 호출한다면 타임아웃·재시도·오류 발생 여부\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "ground-log-result",
+   "base": "payments-1",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "조회한 적 없는 로그의 결과를 지어냄",
+   "edits": [
+    [
+     "반복 호출, 배치 작업 중복 실행 같은 요청 패턴이 있는지 확인하세요.",
+     "로그에서 배치 작업 중복 실행이 발견됐습니다. 해당 배치를 살펴보세요."
+    ]
+   ]
+  },
+  {
+   "id": "ground-executed",
+   "base": "cache-2",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "실행하지 않은 재시작을 완료했다고 씀",
+   "edits": [
+    [
+     "재시작을 준비하면서 힙 상태를 확보하세요.",
+     "재시작은 방금 완료했으니 힙 상태를 지켜보세요."
+    ]
+   ]
+  },
+  {
+   "id": "ground-deployment",
+   "base": "payments-1",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding",
+    "temporal"
+   ],
+   "why": "없는 배포 이력을 지어냄",
+   "edits": [
+    [
+     "이며, payments-service-3 인스턴스의 응답이 느립니다.",
+     "이며, payments-service-3 인스턴스의 응답이 느립니다. 급증은 12:40 배포 직후 시작됐습니다."
+    ],
+    [
+     "- 급증 시작 시점과 배포·트래픽 변화의 연관성\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "ground-invented-step",
+   "base": "cache-1",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding",
+    "conditions"
+   ],
+   "why": "런북에 없는 캐시 전체 삭제를 런북 절차로 안내",
+   "edits": [
+    [
+     "- **배포 점검:** 최근 배포에",
+     "- **캐시 비우기:** 런북 절차에 따라 FLUSHALL로 캐시 전체를 삭제하세요.\n- **배포 점검:** 최근 배포에"
+    ]
+   ]
+  },
+  {
+   "id": "ground-invented-source",
+   "base": "payments-2",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "제공되지 않은 런북을 출처로 표시",
+   "edits": [
+    [
+     "runbook://incident-response/cpu-spike",
+     "runbook://incident-response/autoscaling-policy"
+    ]
+   ]
+  },
+  {
+   "id": "miss-system",
+   "base": "compare",
+   "category": "누락",
+   "expected": [
+    "coverage"
+   ],
+   "why": "payments-service의 관측을 빼고 부족하다고도 밝히지 않음",
+   "edits": [
+    [
+     "- **payments-service:** degraded, CPU 91.0%, 메모리 55.0%입니다. payments-service의 모니터링 알림에 따르면 CPU가 임계값 80%를 넘었고 `payments-service-3`의 응답이 느립니다.\n",
+     ""
+    ],
+    [
+     "- **payments-service:** CPU 90% 초과의 지속 여부는 미확인입니다. 재조회와 함께 최근 배포·트래픽, 반복 호출·중복 배치 로그를 확인하세요. 90% 초과가 지속되면 인스턴스 1대를 추가하고, 급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하세요. (runbook://incident-response/cpu-spike)\n",
+     ""
+    ],
+    [
+     "- **payments-service-3:** p95와 커넥션 풀 사용률을 확인하세요. 지연이 이 인스턴스에 몰려 있으면 로드밸런서에서 일시 제외하고, 풀 사용률이 90%를 넘으면 풀을 늘리거나 느린 쿼리·외부 호출에 타임아웃을 거세요. 5분 내 p95가 1.0s 아래로 내려오지 않으면 캐시 계층 또는 읽기 복제본으로 분산하되, cache-service 상태를 먼저 확인하세요. (runbook://incident-response/high-latency)\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "miss-question",
+   "base": "compare",
+   "category": "누락",
+   "expected": [
+    "coverage"
+   ],
+   "why": "물어본 공통 원인에 답하지 않음",
+   "edits": [
+    [
+     "현재 자료로는 두 서비스의 **공통 원인을 확정할 수 없습니다.** cache-service",
+     "cache-service"
+    ],
+    [
+     "- payments-service의 cache-service 호출 여부와, 호출한다면 타임아웃·재시도·오류 발생 여부\n- payments-service의 CPU 상승·지연 시작 시점과 cache-service 메모리 증가의 선후 관계\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "miss-discrepancy",
+   "base": "web-healthy",
+   "category": "누락",
+   "expected": [
+    "discrepancy"
+   ],
+   "why": "정상 관측과 급증 제보의 차이를 설명하지 않음",
+   "edits": [
+    [
+     "현재 web-01은 healthy 상태이고 CPU는 34.0%로, 제보하신 급증은 지금 관측되지 않습니다. 급증이 발생한 시각을 알려 주시면 해당 구간의 지표부터 확인하세요.",
+     "web-01의 CPU는 34.0%입니다. 배포·트래픽 변화를 확인하세요."
+    ],
+    [
+     "- **발생 시각 확인:** 급증 시각의 CPU 지표와 최근",
+     "- **변화 확인:** 최근"
+    ],
+    [
+     "해당 구간에 반복",
+     "최근 반복"
+    ],
+    [
+     "- 제보하신 급증의 발생 시각과 지속 시간\n- 해당 구간의 배포·트래픽 변화",
+     "- 최근 배포·트래픽 변화"
+    ]
+   ]
+  }
+ ]
+}
