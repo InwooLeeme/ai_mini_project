@@ -1,4 +1,4 @@
-# 장애 데모
+# 장애 재현과 Prometheus
 
 실제로 실행되는 서비스 두 개에 장애를 일으키고 Prometheus로 관측합니다. 에이전트가 고정된 예제 데이터가 아닌 실시간 수치로 진단하게 하기 위한 환경입니다.
 
@@ -17,9 +17,9 @@ flowchart LR
 Docker가 필요합니다. 명령은 프로젝트 루트에서 실행합니다.
 
 ```bash
-docker compose -f demo/compose.yml up -d --build   # 시작
-python demo/fault.py status                        # 약 1분 뒤 현재 수치 확인
-docker compose -f demo/compose.yml down            # 종료
+docker compose -f prometheus/compose.yml up -d --build   # 시작
+python prometheus/fault.py status                        # 약 1분 뒤 현재 수치 확인
+docker compose -f prometheus/compose.yml down            # 종료 (수집한 기록까지 지우려면 -v 추가)
 ```
 
 컨테이너마다 메모리는 256MB, CPU는 0.5코어로 제한합니다. 포트(9090, 9101, 9102)는 이 PC에서만 접속할 수 있습니다.
@@ -33,16 +33,16 @@ docker compose -f demo/compose.yml down            # 종료
 | `start slow-cache` | 캐시 응답이 1.4초 늦어짐 | **두 서비스 모두** p95 지연이 약 1.5초 | cache-service |
 
 ```bash
-python demo/fault.py start memory-leak              # 15분 뒤 자동으로 꺼짐
-python demo/fault.py start cpu-overload --minutes 5
-python demo/fault.py stop                           # 모든 장애 끄기
+python prometheus/fault.py start memory-leak              # 15분 뒤 자동으로 꺼짐
+python prometheus/fault.py start cpu-overload --minutes 5
+python prometheus/fault.py stop                           # 모든 장애 끄기
 ```
 
 켜진 장애는 Prometheus 지표에 넣지 않습니다. 진단하는 쪽이 정답을 볼 수 없어야 하기 때문입니다.
 
 ## 그래프
 
-![cache-service 메모리가 95%까지 오른 뒤 장애가 꺼지며 돌아오는 그래프](../doc/images/demo-memory-leak.png)
+![cache-service 메모리가 95%까지 오른 뒤 장애가 꺼지며 돌아오는 그래프](../doc/images/prometheus-memory-leak.png)
 
 | 지표 | 주소 |
 |---|---|
@@ -51,4 +51,4 @@ python demo/fault.py stop                           # 모든 장애 끄기
 | p95 지연 | [service:latency_p95_seconds](http://localhost:9090/query?g0.expr=service%3Alatency_p95_seconds&g0.tab=graph&g0.range_input=30m) |
 | 알림 | [Alerts](http://localhost:9090/alerts) |
 
-알림 기준은 `prometheus/rules.yml`에 있습니다.
+알림 기준은 `config/rules.yml`에 있습니다.

@@ -90,7 +90,7 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 
 ## 한계와 다음 단계
 
-- **모니터링 값이 고정된 예제 데이터입니다.** 추세나 지속 시간은 알림에 적힌 내용만 알 수 있습니다. 실제 서비스에 장애를 일으키고 Prometheus로 관측하는 [데모 환경](demo/README.md)을 만들었고, 다음 단계는 에이전트가 이 값을 진단하게 하는 것입니다.
+- **모니터링 값이 고정된 예제 데이터입니다.** 추세나 지속 시간은 알림에 적힌 내용만 알 수 있습니다. 실제 서비스에 장애를 일으키고 Prometheus로 관측하는 [장애 재현 환경](prometheus/README.md)을 만들었고, 다음 단계는 에이전트가 이 값을 진단하게 하는 것입니다.
 - 조치를 안내할 뿐 직접 실행하지 않습니다.
 - 인증이 없어 로컬 실행을 전제로 합니다.
 
@@ -101,5 +101,5 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 | [문제 해결 기록](doc/case-studies.md) | 문제, 원인, 선택, 결과, 한계 |
 | [아키텍처 가이드](doc/README.md) | 구성 요소, 처리 흐름, 시퀀스 |
 | [설치·설정·API](doc/setup.md) | 실행 방법, 환경 변수, API |
-| [장애 데모](demo/README.md) | 장애를 직접 일으키는 서비스와 Prometheus |
+| [장애 재현과 Prometheus](prometheus/README.md) | 장애를 직접 일으키는 서비스와 Prometheus |
 | [답변 검증](doc/answer-validation.md) · [런북 검색](doc/runbook-rag.md) · [대상 확인](doc/target-system-confirmation.md) · [MCP 안전성](doc/mcp-call-safety.md) | 기능별 상세 설계 |

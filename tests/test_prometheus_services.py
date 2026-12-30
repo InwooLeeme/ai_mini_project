@@ -6,11 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
-DEMO = Path(__file__).resolve().parents[1] / "demo"
+FOLDER = Path(__file__).resolve().parents[1] / "prometheus"
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(f"demo_{name}", DEMO / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"prometheus_{name}", FOLDER / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -120,7 +120,7 @@ def test_status_explains_how_to_start_when_services_are_down(monkeypatch, capsys
         raise command.urllib.error.URLError("refused")
     monkeypatch.setattr(command, "request", refuse)
     assert command.main(["status"]) == 1
-    assert "docker compose -f demo/compose.yml up" in capsys.readouterr().err
+    assert "docker compose -f prometheus/compose.yml up" in capsys.readouterr().err
 
 
 def test_status_handles_values_not_collected_yet(monkeypatch, capsys):

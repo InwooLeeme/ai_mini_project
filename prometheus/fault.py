@@ -1,9 +1,9 @@
 """데모 서비스의 장애를 켜고 끄고, Prometheus가 수집한 현재 상태를 보여준다.
 
-    python demo/fault.py status
-    python demo/fault.py start memory-leak             # 15분 뒤 자동으로 꺼짐
-    python demo/fault.py start cpu-overload --minutes 5
-    python demo/fault.py stop                          # 켜진 장애를 모두 끔
+    python prometheus/fault.py status
+    python prometheus/fault.py start memory-leak             # 15분 뒤 자동으로 꺼짐
+    python prometheus/fault.py start cpu-overload --minutes 5
+    python prometheus/fault.py stop                          # 켜진 장애를 모두 끔
 """
 import argparse
 import json
@@ -84,7 +84,7 @@ def main(argv=None) -> int:
             print_status()
     except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
         print(f"데모 서비스에 연결하지 못했습니다: {error}\n"
-              "먼저 실행하세요: docker compose -f demo/compose.yml up -d --build", file=sys.stderr)
+              "먼저 실행하세요: docker compose -f prometheus/compose.yml up -d --build", file=sys.stderr)
         return 1
     return 0
 
