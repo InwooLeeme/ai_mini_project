@@ -168,6 +168,19 @@ def _monitoring_status(value, system_name):
     valid = valid and isinstance(history, list) and all(isinstance(item, dict) and isinstance(item.get("metric"), str) and all(
         isinstance(item.get(key), Real) and math.isfinite(item[key]) and item[key] >= 0
         for key in ("current", "threshold", "above_threshold_minutes")) for item in history)
+    dependencies = value.pop("dependencies", None) or []
+    valid = valid and isinstance(dependencies, list)
+    for item in dependencies if valid else []:
+        if not isinstance(item, dict) or not isinstance(item.get("system_name"), str):
+            valid = False
+            break
+        # 호출하는 서비스의 상태도 같은 규약으로 검사한다. 지연은 요청이 없으면 비어 있을 수 있다.
+        _monitoring_status(item, item["system_name"])
+        valid = valid and all(item.get(key) is None or (
+            isinstance(item[key], Real) and math.isfinite(item[key]) and item[key] >= 0)
+            for key in ("call_p95_seconds", "latency_p95_seconds"))
+    if dependencies:
+        value["dependencies"] = dependencies
     if history:
         value["history"] = history  # 기록이 없는 예제 데이터에는 빈 항목을 만들지 않는다.
     if not valid:

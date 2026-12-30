@@ -29,8 +29,10 @@ LEAK_STOP_RATIO = 0.95         # 컨테이너가 강제 종료되어 관측이 �
 OVERLOAD_RATIO = 0.95          # CPU 한도 대비 목표 사용률
 SLOW_SECONDS = 1.4             # 런북의 p95 기준 1.0초를 넘는 지연
 
-LATENCY = Histogram("http_request_duration_seconds", "요청 처리 시간", ["service"],
-                    buckets=(.005, .01, .025, .05, .1, .25, .5, .75, 1, 1.25, 1.5, 2, 3, 5))
+BUCKETS = (.005, .01, .025, .05, .1, .25, .5, .75, 1, 1.25, 1.5, 2, 3, 5)
+LATENCY = Histogram("http_request_duration_seconds", "요청 처리 시간", ["service"], buckets=BUCKETS)
+DEPENDENCY_LATENCY = Histogram("dependency_request_duration_seconds", "다른 서비스를 호출하고 응답을 받기까지의 시간",
+                               ["service", "depends_on"], buckets=BUCKETS)
 REQUESTS = Counter("http_requests_total", "처리한 요청 수", ["service", "status"])
 Gauge("service_cpu_limit_cores", "CPU 한도(코어)", ["service"]).labels(SERVICE).set(CPU_LIMIT)
 Gauge("service_memory_limit_bytes", "메모리 한도(바이트)", ["service"]).labels(SERVICE).set(MEMORY_LIMIT)
@@ -125,7 +127,8 @@ if SERVICE == "payments-service":
     @app.post("/pay")
     async def pay(request: Request, order: int):
         try:
-            response = await request.app.state.client.get(f"{CACHE_URL}/item", params={"key": order})
+            with DEPENDENCY_LATENCY.labels(SERVICE, "cache-service").time():  # 실패한 호출도 기다린 시간은 남긴다.
+                response = await request.app.state.client.get(f"{CACHE_URL}/item", params={"key": order})
             response.raise_for_status()
         except httpx.HTTPError as error:
             raise HTTPException(502, "cache-service 호출 실패") from error

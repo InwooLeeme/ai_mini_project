@@ -15,7 +15,7 @@ NOW = 1798610000.5
 @pytest.fixture
 def prometheus(monkeypatch):
     """지표 값과 알림을 정해 둔 Prometheus. 받은 요청을 돌려준다."""
-    def start(values, alerts=(), respond=None, history=None):
+    def start(values, alerts=(), respond=None, history=None, calls=None, others=None):
         requests = []
 
         def handle(request):
@@ -28,8 +28,13 @@ def prometheus(monkeypatch):
                     {"metric": {"__name__": f"service:{name}"},
                      "values": [[end - ago, str(value)] for ago, value in points]}
                     for name, points in (history or {}).items()]}})
+            if "service_dependency" in request.url.params.get("query", ""):
+                return httpx.Response(200, json={"status": "success", "data": {"result": [
+                    {"metric": {"depends_on": name}, "value": [NOW, value]} for name, value in (calls or {}).items()]}})
+            shown = next((v for name, v in (others or {}).items()
+                          if f'"{name}"' in request.url.params.get("query", "")), values)
             data = {"alerts": list(alerts)} if request.url.path.endswith("alerts") else {"result": [
-                {"metric": {"__name__": name}, "value": [NOW, value]} for name, value in values.items()]}
+                {"metric": {"__name__": name}, "value": [NOW, value]} for name, value in shown.items()]}
             return httpx.Response(200, json={"status": "success", "data": data})
         original = httpx.AsyncClient
         monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
@@ -209,3 +214,53 @@ def test_healthy_answer_only_when_every_target_is_quiet():
     assert healthy_answer(observed(97.8, 6.0, 3.1), ["cache-service"]) is None
     assert healthy_answer(observed(3.0, 0, 3, "healthy", ("새 알림",)), ["cache-service"]) is None
     assert healthy_answer(healthy, ["cache-service", "payments-service"]) is None and healthy_answer(healthy, []) is None
+
+
+def slow_call(prometheus, call="1.488", cache=None, **options):
+    """payments-service가 느리고, 그 시간의 대부분을 cache-service를 기다리는 데 쓰는 상황."""
+    prometheus(metrics() | {"service:latency_p95_seconds": "1.49"},
+               [alert("p95 latency 1.5s (threshold 1.0s)", "payments-service"), alert("p95 latency 1.5s (threshold 1.0s)")],
+               calls={"cache-service": call},
+               others={"cache-service": cache or metrics(cpu="1.4", memory="23.9") | {"service:latency_p95_seconds": "1.487"}},
+               **options)
+    return fetch("payments-service")
+
+
+def test_called_service_and_waiting_time_are_reported(prometheus):
+    [item] = slow_call(prometheus)["dependencies"]
+    assert (item["system_name"], item["status"], item["call_p95_seconds"], item["latency_p95_seconds"]) == (
+        "cache-service", "degraded", 1.49, 1.49)
+    assert item["cpu_percent"] == 1.4 and item["alerts"] == ["p95 latency 1.5s (threshold 1.0s)"]
+
+
+def test_writer_sees_the_called_service_and_its_numbers_are_not_mixed_up(prometheus):
+    collected = [{"source": "monitoring", "data": slow_call(prometheus)}]
+    facts = build_writer_prompt("q", collected, None)[1]
+    assert "cache-service(상태=degraded): 이 서비스를 호출하고 기다린 시간 p95 1.49초" in facts
+    draft = "1) payments-service 메모리 25.0%, cache-service 메모리 {}%입니다. 원인은 cache-service일 가능성이 높아 먼저 확인하세요."
+    assert rule_issues(draft.format("23.9"), collected, ["payments-service"]) == []
+    assert [i.code for i in rule_issues(draft.format("25.0"), collected, ["payments-service"])] == ["numeric"]
+
+
+def test_no_traffic_is_not_reported_as_a_fast_call(prometheus):
+    [item] = slow_call(prometheus, call="NaN")["dependencies"]
+    assert item["call_p95_seconds"] is None
+    assert "기다린 시간 p95 기록 없음" in build_writer_prompt("q", [{"source": "monitoring", "data": {
+        **fetch("payments-service")}}], None)[1]
+
+
+def test_stopped_dependency_is_visible_even_if_the_caller_looks_fine(prometheus):
+    prometheus(metrics(), calls={"cache-service": "0.01"}, others={"cache-service": {"up": "0"}})
+    collected = [{"source": "monitoring", "data": fetch("payments-service")}]
+    answer = healthy_answer(collected, ["payments-service"])
+    assert "주의" in answer and "cache-service(상태=down)" in answer and "수치 없음" in answer
+
+
+def test_dependency_must_follow_the_same_contract():
+    from agent.mcp_errors import MCPCallError
+    status = asyncio.run(monitoring.fetch_status("web-01"))
+    broken = {**asyncio.run(monitoring.fetch_status("cache-service")), "cpu_percent": 140}
+    for bad in (broken, {"system_name": 1}, "cache-service"):
+        with pytest.raises(MCPCallError):
+            _monitoring_status({**status, "dependencies": [bad]}, "web-01")
+    assert "dependencies" not in _monitoring_status({**status, "dependencies": []}, "web-01")

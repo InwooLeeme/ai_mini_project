@@ -90,31 +90,60 @@ async def _history(client: httpx.AsyncClient, system: str, now: float) -> list[d
     return [summary for summary in summaries if summary]
 
 
-async def _prometheus_status(system: str) -> dict:
-    url = os.environ.get("PROMETHEUS_URL") or "http://127.0.0.1:9090"
-    selector = f'{{__name__=~"up|service:(cpu|memory)_percent", service={json.dumps(system)}}}'
-    async with httpx.AsyncClient(base_url=url, timeout=TIMEOUT_SECONDS) as client:
-        metrics, alerts = await asyncio.gather(
-            _get(client, "/api/v1/query", query=selector), _get(client, "/api/v1/alerts"))
-        # Docker의 시계는 PC와 어긋날 수 있어, 구간의 끝을 Prometheus가 답한 시각에 맞춘다.
-        times = [float(row["value"][0]) for row in metrics["result"]]
-        history = await _history(client, system, times[0]) if times else []
-    values = {row["metric"]["__name__"]: row["value"] for row in metrics["result"]}
+def _optional_seconds(value: str) -> float | None:
+    """요청이 없던 구간의 지연은 NaN이다. 0초로 바꾸면 빠른 것처럼 보이므로 비워 둔다."""
+    return round(float(value), 2) if math.isfinite(float(value)) else None
+
+
+async def _current(client: httpx.AsyncClient, system: str, alerts: list[dict]) -> tuple[dict, float]:
+    """한 서비스의 현재 상태와 Prometheus가 답한 시각."""
+    selector = (f'{{__name__=~"up|service:(cpu_percent|memory_percent|latency_p95_seconds)", '
+                f'service={json.dumps(system)}}}')
+    data = await _get(client, "/api/v1/query", query=selector)
+    values = {row["metric"]["__name__"]: row["value"] for row in data["result"]}
     if "up" not in values:
-        return _unknown(system)
-    checked = datetime.fromtimestamp(float(values["up"][0]))
+        return _unknown(system), 0.0
+    at = float(values["up"][0])
+    checked = datetime.fromtimestamp(at)
     # 기준을 넘었지만 정해진 시간이 지나지 않은 알림(pending)은 아직 알림이 아니다.
-    firing = [alert["annotations"].get("summary") or alert["labels"]["alertname"] for alert in alerts["alerts"]
+    firing = [alert["annotations"].get("summary") or alert["labels"]["alertname"] for alert in alerts
               if alert["state"] == "firing" and alert["labels"].get("service") == system]
     if float(values["up"][1]) == 0:
         note = "CPU and memory are not available because the service does not respond"
-        return _status(system, "down", 0.0, 0.0, checked, [*firing, note])
+        return _status(system, "down", 0.0, 0.0, checked, [*firing, note]), at
     missing = {"service:cpu_percent", "service:memory_percent"} - values.keys()
     if missing:
         raise ValueError(f"아직 수집되지 않은 지표가 있습니다: {', '.join(sorted(missing))}")
-    # 사용률은 짧은 구간의 평균이라 한도를 조금 넘게 계산될 수 있다.
+    # 계산식을 바꾼 환경에서도 규약(0~100)을 지키도록 한 번 더 막는다.
     cpu, memory = (min(100.0, round(float(values[f"service:{name}_percent"][1]), 1)) for name in ("cpu", "memory"))
-    return _status(system, "degraded" if firing else "healthy", cpu, memory, checked, firing) | {"history": history}
+    latency = values.get("service:latency_p95_seconds")
+    return _status(system, "degraded" if firing else "healthy", cpu, memory, checked, firing) | {
+        "latency_p95_seconds": _optional_seconds(latency[1]) if latency else None}, at
+
+
+async def _dependencies(client: httpx.AsyncClient, system: str, alerts: list[dict]) -> list[dict]:
+    """이 서비스가 호출하는 서비스들의 상태와, 호출하고 기다린 시간. 한 단계만 따라간다."""
+    data = await _get(client, "/api/v1/query",
+                      query=f"service_dependency:latency_p95_seconds{{service={json.dumps(system)}}}")
+    waited = {row["metric"]["depends_on"]: _optional_seconds(row["value"][1]) for row in data["result"]}
+    states = await asyncio.gather(*(_current(client, name, alerts) for name in sorted(waited)))
+    return [state | {"call_p95_seconds": waited[state["system_name"]]} for state, _ in states]
+
+
+async def _prometheus_status(system: str) -> dict:
+    url = os.environ.get("PROMETHEUS_URL") or "http://127.0.0.1:9090"
+    async with httpx.AsyncClient(base_url=url, timeout=TIMEOUT_SECONDS) as client:
+        alerts = (await _get(client, "/api/v1/alerts"))["alerts"]
+        status, at = await _current(client, system, alerts)
+        if status["status"] == "unknown":
+            return status
+        # Docker의 시계는 PC와 어긋날 수 있어, 구간의 끝을 Prometheus가 답한 시각에 맞춘다.
+        history, dependencies = await asyncio.gather(
+            _history(client, system, at), _dependencies(client, system, alerts))
+    status.pop("latency_p95_seconds", None)  # 자신의 지연은 추세까지 담긴 history로 전달한다.
+    if status["status"] != "down":
+        status["history"] = history
+    return status | {"dependencies": dependencies}
 
 
 async def fetch_status(system: str) -> dict:

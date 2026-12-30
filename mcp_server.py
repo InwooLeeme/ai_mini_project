@@ -26,6 +26,7 @@ class SystemStatus(BaseModel):
     last_checked: str = Field(description="마지막 체크 시각 (ISO 8601)")
     alerts: list[str] = Field(default_factory=list, description="활성 알림 목록")
     history: list[dict] = Field(default_factory=list, description="최근 기록 요약: 5분 전 값과 기준 초과 지속 시간")
+    dependencies: list[dict] = Field(default_factory=list, description="호출하는 서비스의 상태와 응답 시간")
 
 
 @mcp.tool()

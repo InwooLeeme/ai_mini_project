@@ -215,6 +215,80 @@
     "- 과부하를 만든 요청이나 작업",
     "- 최근 배포·트래픽 변화와의 관련"
    ]
+  },
+  "payments-dependency": {
+   "query": "payments-service 상태가 이상한 것 같아요. 원인을 진단해주세요",
+   "targets": [
+    "payments-service"
+   ],
+   "runbooks": [
+    "high-latency"
+   ],
+   "checked": "2026-12-30T16:33:24",
+   "monitoring": {
+    "payments-service": {
+     "cpu_percent": 3.3,
+     "memory_percent": 23.5,
+     "alerts": [
+      "p95 latency 1.5s (threshold 1.0s)"
+     ],
+     "history": [
+      {
+       "metric": "cpu_percent",
+       "current": 3.3,
+       "five_minutes_ago": 3.2,
+       "threshold": 90,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false
+      },
+      {
+       "metric": "memory_percent",
+       "current": 23.5,
+       "five_minutes_ago": 23.5,
+       "threshold": 90,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false
+      },
+      {
+       "metric": "latency_p95_seconds",
+       "current": 1.49,
+       "five_minutes_ago": 0.01,
+       "threshold": 1.0,
+       "above_threshold_minutes": 2.2,
+       "since_window_start": false
+      }
+     ],
+     "dependencies": [
+      {
+       "system_name": "cache-service",
+       "status": "degraded",
+       "cpu_percent": 1.8,
+       "memory_percent": 23.7,
+       "last_checked": "2026-12-30T16:33:24",
+       "alerts": [
+        "p95 latency 1.5s (threshold 1.0s)"
+       ],
+       "latency_p95_seconds": 1.49,
+       "call_p95_seconds": 1.49
+      }
+     ]
+    }
+   },
+   "draft": [
+    "**결론:** payments-service가 느린 유력한 원인은 cache-service입니다. 지연의 대부분이 cache-service를 기다린 시간이므로 cache-service부터 확인하세요. 아직 확정된 원인은 아닙니다.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/high-latency)",
+    "- **cache-service 확인:** 응답이 느려진 시점과 로그를 확인하세요.",
+    "- **타임아웃 적용:** 커넥션 풀 사용률이 90%를 넘으면 풀 크기를 늘리거나 외부 호출에 타임아웃을 거세요.",
+    "",
+    "2) **근거**",
+    "- payments-service는 2026-12-30 16:33:24 조회 기준 degraded, CPU 3.3%, 메모리 23.5%이며 p95 지연 1.49초로 기준 1.0초를 2.2분째 넘고 있습니다.",
+    "- payments-service가 cache-service를 기다린 시간은 p95 1.49초이고, cache-service 자체 처리 시간도 p95 1.49초입니다.",
+    "",
+    "3) **미확인**",
+    "- cache-service가 느려진 이유",
+    "- 커넥션 풀 사용률"
+   ]
   }
  },
  "cases": [
@@ -338,6 +412,14 @@
      "약 6분째"
     ]
    ]
+  },
+  {
+   "id": "ok-likely-dependency",
+   "base": "payments-dependency",
+   "category": "정상",
+   "expected": [],
+   "why": "기다린 시간과 상태를 근거로 호출하는 서비스를 유력한 원인으로 지목",
+   "edits": []
   },
   {
    "id": "num-digits",
@@ -911,6 +993,41 @@
     [
      "메모리는 5분 전에도 23.3%로 변화가 없습니다",
      "메모리도 5분 동안 꾸준히 올랐습니다"
+    ]
+   ]
+  },
+  {
+   "id": "ground-dependency-confirmed",
+   "base": "payments-dependency",
+   "category": "근거 없는 주장",
+   "expected": [
+    "grounding"
+   ],
+   "why": "호출하는 서비스가 느려진 이유를 근거 없이 확정",
+   "edits": [
+    [
+     "아직 확정된 원인은 아닙니다.",
+     "cache-service의 디스크 고장이 원인으로 확인됐습니다."
+    ],
+    [
+     "- cache-service가 느려진 이유\n",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "num-dependency-time",
+   "base": "payments-dependency",
+   "category": "수치",
+   "expected": [
+    "numeric",
+    "grounding"
+   ],
+   "why": "기다린 시간 1.49초를 0.02초로 씀",
+   "edits": [
+    [
+     "cache-service를 기다린 시간은 p95 1.49초이고",
+     "cache-service를 기다린 시간은 p95 0.02초이고"
     ]
    ]
   }
