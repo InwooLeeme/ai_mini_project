@@ -48,6 +48,28 @@ python prometheus/fault.py stop                           # 모든 장애 끄기
 
 켜진 장애는 Prometheus 지표에 넣지 않습니다. 진단하는 쪽이 정답을 볼 수 없어야 하기 때문입니다.
 
+## 진단 채점
+
+장애를 하나씩 일으키고 에이전트에게 물어, 원인과 조치를 맞혔는지 자동으로 채점합니다. 컨테이너와 `server.py`를 켜 둔 상태에서 실행합니다.
+
+```bash
+python -m evaluation.fault_diagnosis                   # 예상 시간과 비용만 확인
+python -m evaluation.fault_diagnosis --run             # 4건, 약 25분
+python -m evaluation.fault_diagnosis --run --repeats 3 # 12건, 약 72분
+```
+
+| 상황 | 묻는 시스템 | 정답 원인 | 맞는 첫 조치 |
+|---|---|---|---|
+| memory-leak | cache-service | cache-service 메모리 | 재시작 |
+| cpu-overload | payments-service | payments-service CPU | 증설 |
+| slow-cache | **payments-service** | **cache-service** 지연 | 확인·점검 |
+| normal | payments-service | 이상 없음 | 없음 또는 확인 |
+
+- 질문에는 증상을 넣지 않습니다. 들은 증상을 원인이라고 되풀이하는 것을 막기 위해서입니다.
+- 답변은 정답을 모르는 모델이 원인 시스템, 문제 종류, 첫 조치로 요약하고, 정답과의 비교는 코드가 합니다.
+- 이전 장애의 기록이 섞이지 않도록 장애를 끈 뒤 6분이 지나야 다음 질문을 합니다.
+- 실행 중에는 PC가 절전 모드로 들어가지 않게 하고, 다른 장애를 켜지 마세요.
+
 ## 그래프
 
 ![cache-service 메모리가 95%까지 오른 뒤 장애가 꺼지며 돌아오는 그래프](../doc/images/prometheus-memory-leak.png)
