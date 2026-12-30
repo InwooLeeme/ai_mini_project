@@ -121,7 +121,7 @@ After의 `accuracy-review.json`은 처음에 모두 `not_run`이다. 같은 폴�
 | `answer_pass` | 수동으로 판정 가능한 요청의 엄격 통과율. 판정 수/전체 수를 함께 확인 |
 | `scenario_answer_pass` | 시나리오의 모든 턴이 판정되었고 모두 통과했는지 |
 | HTTP·trace 지연 | 서로 다른 측정 경계의 성공 응답 통계, 관측 개수 별도. 작은 표본 p95는 참고치 |
-| OpenAI·Ollama 토큰 | 실제 공급자 응답 사용량, 임베딩 제외. 캐시·추론 하위 토큰 중복 합산 없음 |
+| OpenAI·Ollama 토큰 | 실제 공급자 응답 사용량(스트리밍 답변 포함), 임베딩 제외. 캐시·추론 하위 토큰 중복 합산 없음 |
 | `simulated_cost_usd` | 앱의 가상 단가 비용 |
 | `langsmith_estimated_cost_usd` | 원본 trace에 대한 LangSmith 가격표 추정 비용 |
 | `actual_billed_usd` | 청구서 미확인: 항상 null |
