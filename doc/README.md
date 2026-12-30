@@ -22,8 +22,8 @@ flowchart LR
     Proxy --> API
     Curl["curl"] --> API["server.py<br/>FastAPI :8100"]
 
-    API --> Graph["agent/graph.py<br/>LangGraph v2"]
-    Graph --> MCP["MCP 서버<br/>ops · docs"]
+    API --> Graph["agent/graph.py<br/>LangGraph"]
+    Graph --> MCP["mcp_server.py<br/>모니터링 · 런북"]
     Graph --> RAG["agent/rag.py<br/>런북 RAG"]
     Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai · claude"]
     Graph --> DB[("session.db")]
@@ -32,10 +32,9 @@ flowchart LR
 
 | 구성 요소 | 역할 |
 |---|---|
-| `server.py` | `/health` · `/version` · `/chat` · `/chat/stream`(SSE) 제공. 시작 시 실행 환경을 한 번 조립 |
+| `server.py` | `/health` · `/chat` · `/chat/stream`(SSE) 제공. 시작 시 실행 환경을 한 번 조립 |
 | `agent/graph.py` | 요청 한 건을 처리하는 LangGraph 상태 그래프 |
 | `mcp_server.py` (ops) | 모니터링 조회(Tool), 런북 원문(Resource), 진단 절차(Prompt) 제공 |
-| `mcp_server_docs.py` (docs) | API 문서만 제공하는 decoy. 멀티 서버 탐색 확인용이며 에이전트는 사용하지 않음 |
 | `agent/rag.py` | 질문·관측으로 런북을 검색하고 근거 여부를 판정 |
 | `session.db` | 대화 이력과 대상 확인 대기 상태 저장 (SQLite) |
 | LangSmith | 노드별 계층 trace, 평가, 피드백 기록 |
@@ -72,8 +71,6 @@ flowchart TB
 | `validate` | 초안을 관측·런북과 대조. 반려하면 피드백과 함께 `write`로 되돌림 |
 | `finalize` | 최종 답변 확정, 대상 확인 대기 상태 정리 |
 
-`SUPERVISOR_VERSION=v1`이면 이 그래프 대신 라우팅·검증·RAG가 없는 legacy 선형 파이프라인(`agent/supervisor_v1.py`)을 사용합니다.
-
 ---
 
 ## 3. 핵심 설계
@@ -81,7 +78,7 @@ flowchart TB
 | 설계 | 내용 |
 |---|---|
 | **실행 환경 1회 조립** | `server.py`의 lifespan이 `agent/runtime.py`로 LLM·MCP 연결·세션·RAG 색인·Validator를 한 번만 만들고, 종료 시 정리합니다. |
-| **환경 변수로 교체** | `LLM_BACKEND`, `RAG_BACKEND`, `SUPERVISOR_VERSION`만 바꾸면 되고 그래프 코드는 바뀌지 않습니다. |
+| **환경 변수로 교체** | `LLM_BACKEND`, `RAG_BACKEND`만 바꾸면 되고 그래프 코드는 바뀌지 않습니다. |
 | **대상 확인 후 조사** | 대상이 불확실하면 MCP·RAG·작성 모델을 호출하지 않습니다. 사용자가 고르면 원래 증상으로 진단을 재개합니다. |
 | **MCP 서버 탐색** | 어느 서버가 필요한 resource를 가졌는지 하드코딩하지 않고 `find_resource_template()`로 먼저 찾습니다. |
 | **근거 없으면 고르지 않음** | RAG는 시스템별 상위 3개 후보를 찾고, 선택 모델이 시스템마다 근거를 판정합니다. 근거가 없으면 런북을 임의로 붙이지 않습니다. |
@@ -205,15 +202,12 @@ sequenceDiagram
 .
 ├── server.py              FastAPI 진입점
 ├── mcp_server.py          MCP 서버 "ops"
-├── mcp_server_docs.py     MCP 서버 "docs" (decoy)
 ├── web_chat.html          채팅 화면
 ├── web_demo_server.py     채팅 화면 서빙 + API 프록시
 ├── agent/                 에이전트 본체 (아래 표)
 ├── data/                  monitoring.json, runbooks/ 6종
 ├── tests/                 오프라인 자동화 테스트
-├── evaluation/            회귀 평가 · LangSmith 비교 도구
-├── eval/                  Before 측정 · RAG 평가 데이터셋
-├── baseline/              성능 비교용 baseline 보존본
+├── evaluation/            비용 리포트 · 답변 검증 시험
 ├── doc/                   문서
 └── sh/                    설치 · 실행 · 린트 · 테스트 스크립트
 ```
@@ -225,8 +219,7 @@ sequenceDiagram
 | 조립 | `runtime.py` | 실행 환경 조립과 자원 정리 |
 | | `deps.py` | `SupervisorDeps` 의존성 주입 |
 | | `model_factory.py` | 환경 변수에 따른 fast · Writer · Validator 모델 생성 |
-| 그래프 | `graph.py` | v2 LangGraph 노드와 엣지 |
-| | `supervisor_v1.py` | legacy 선형 파이프라인 |
+| 그래프 | `graph.py` | LangGraph 노드와 엣지 |
 | 단계별 로직 | `targets.py` | 대상 시스템 판별, 확인 응답 분류 |
 | | `evidence.py` | 조사 자료 수집 Interface와 MCP 구현 |
 | | `rag.py` | 런북 임베딩 검색과 시스템별 근거 선택 |
@@ -254,9 +247,3 @@ sequenceDiagram
 | 런북 RAG 검색 · 선택 | [runbook-rag.md](runbook-rag.md) |
 | 답변 내용 검증 | [answer-validation.md](answer-validation.md) |
 | MCP 호출 안전성 | [mcp-call-safety.md](mcp-call-safety.md) |
-| 화면 캡처 포함 사용 가이드 | [manual_ollma.md](manual_ollma.md) (로컬) · [manual_openai.md](manual_openai.md) (OpenAI) |
-| 수동 회귀 테스트 질문 목록 | [regression_test_queries.md](regression_test_queries.md) |
-| 회귀 평가 · LangSmith 비교 | [evaluation/README.md](../evaluation/README.md) |
-| 성능 비교용 baseline | [baseline/README.md](../baseline/README.md) |
-
-> 사용 가이드의 강제 재시도 · 병렬 지연 시연은 baseline 이전 원본 동작을 설명하는 자료입니다.

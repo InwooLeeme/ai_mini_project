@@ -20,7 +20,7 @@ if [ ! -f .env ]; then
 fi
 set -a; source .env; set +a
 export RAG_BACKEND="${RAG_BACKEND:-claude}"
-export LANGCHAIN_PROJECT="capstone-all-total-claude"
+export LANGCHAIN_PROJECT="incident-response-claude"
 
 if [ -z "${ANTHROPIC_API_KEY:-}" ] || [ "$ANTHROPIC_API_KEY" = "sk-ant-..." ]; then
     echo "ERROR: ANTHROPIC_API_KEY가 비어있거나 플레이스홀더입니다 — .env에 본인 키를 채우세요 (.env.example 참고)."
@@ -66,7 +66,7 @@ cleanup() {
 trap cleanup EXIT
 
 # ── 2) 서버 기동 (백그라운드로 띄운 뒤 준비될 때까지 대기) ─────────────
-LLM_BACKEND=claude SUPERVISOR_VERSION=v2 python3 server.py &
+LLM_BACKEND=claude python3 server.py &
 SERVER_PID=$!
 wait_until_ready "$SERVER_PID" http://127.0.0.1:8100/health
 

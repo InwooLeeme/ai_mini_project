@@ -64,15 +64,13 @@ async def create_runtime(
         store = session_store_factory()
         deps = SupervisorDeps(
             fast_llm=fast_llm, quality_llm=quality_llm, mcp=mcp,
-            session_store=store, version=os.environ.get("SUPERVISOR_VERSION", "v2"),
+            session_store=store,
             evidence_collector=MCPEvidenceCollector(mcp),
         )
-        if deps.version == "v2":
-            deps.answer_validator = build_answer_validator(backend, quality_llm)
-        if deps.version == "v2" and retriever_factory is not None:
+        deps.answer_validator = build_answer_validator(backend, quality_llm)
+        if retriever_factory is not None:
             deps.runbook_retriever = await retriever_factory(mcp)
-        graph = build_graph(deps) if deps.version == "v2" else None
-        yield AgentRuntime(deps=deps, graph=graph, llm_backend=backend)
+        yield AgentRuntime(deps=deps, graph=build_graph(deps), llm_backend=backend)
     finally:
         # MCP 종료가 실패해도 저장소 정리와 추적 전송은 각각 시도한다.
         try:

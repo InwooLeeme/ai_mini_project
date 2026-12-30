@@ -158,7 +158,6 @@ def test_factory_selects_models_per_role(monkeypatch, override):
 
 def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond):
     monkeypatch.setenv("LLM_BACKEND", "claude")
-    monkeypatch.setenv("SUPERVISOR_VERSION", "v2")
     draft = "1) web-01 CPU 34%입니다. 2) 추가 로그와 발생 시각을 확인해 주세요."
 
     def reply(body):

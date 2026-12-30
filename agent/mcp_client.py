@@ -29,7 +29,6 @@ from agent.mcp_errors import MCPCallError
 SERVER_DIR = Path(__file__).parent.parent
 DEFAULT_SERVER_SCRIPTS = {
     "ops": SERVER_DIR / "mcp_server.py",
-    "docs": SERVER_DIR / "mcp_server_docs.py",
 }
 _SDK_ERROR = getattr(mcp_exceptions, "MCPError", None) or mcp_exceptions.McpError
 _MISSING = object()
@@ -173,8 +172,7 @@ def _monitoring_status(value, system_name):
 class MCPClient:
     """서버 연결 수명과 MCP 요청의 입력·시간 제한·응답 검증을 관리한다."""
 
-    def __init__(self, flaky_first_tool_call: bool = False,
-                 server_scripts: dict[str, Path] | None = None, *,
+    def __init__(self, server_scripts: dict[str, Path] | None = None, *,
                  timeout_seconds: float = 10.0, max_concurrency: int = 4):
         """서버 구성과 양수인 제한 시간을 설정하고 연결에 필요한 상태를 준비한다."""
         try:
@@ -197,7 +195,6 @@ class MCPClient:
         self._lock = asyncio.Lock()
         self._request_slots: dict[str, asyncio.Semaphore] = {}
         self._active_requests: set[asyncio.Task] = set()
-        self._flaky_pending = flaky_first_tool_call
 
     async def start(self) -> None:
         """모든 서버 초기화가 성공한 경우에만 세션을 공개하고, 실패하면 연결을 정리한다."""
@@ -353,11 +350,6 @@ class MCPClient:
             if set(arguments) != {"system_name"}:
                 raise MCPCallError("invalid_input", "get_monitoring_status requires only system_name")
             _identifier(arguments["system_name"], "system_name")
-        if self._flaky_pending and name == "get_monitoring_status":
-            # 명시적으로 켠 데모 설정에서만 최초 실패를 재현한다. 기본값은 비활성이다.
-            self._session(server)
-            self._flaky_pending = False
-            raise TimeoutError("simulated transient timeout (Wave 9 demo)")
         value = _tool_object(await self._request(server, "call_tool", name, arguments))
         if name == "get_monitoring_status":
             return _monitoring_status(value, arguments["system_name"])

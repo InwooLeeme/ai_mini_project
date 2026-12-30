@@ -1,8 +1,8 @@
-"""Wave 4/10a — 결정론적 Fake LLM 2종 (fast/quality) + 실측 비용 계산.
+"""결정론적 Fake LLM 2종 (fast/quality) + 가상 비용 계산.
 
 실제 LLM 호출 없이도 파이프라인 전체가 결정론적으로 재현되도록, 프롬프트 내용에 따라
 정해진 응답을 돌려준다. 각 호출은 LangSmith에 run_type="llm"으로 기록되고, 문자열
-길이 기반 토큰 추정치로 비용을 계산해 상태에 누적한다 (Wave 10a의 모델 분리 근거).
+길이 기반 토큰 추정치로 비용을 계산해 상태에 누적한다.
 """
 import re
 
@@ -36,13 +36,13 @@ class FastLLM(FakeLLM):
 
     @traceable(run_type="llm", name="fast_llm.route")
     async def route(self, query: str) -> tuple[dict, dict]:
-        """Wave 5 — 쿼리 라우팅. 장애 관련이면 incident 파이프라인, 아니면 chat 직행."""
+        """쿼리 라우팅. 장애 관련이면 incident 파이프라인, 아니면 chat 직행."""
         result = {"route": "incident" if is_incident(query) else "chat", "needs_analysis": False}
         return result, self._usage(query, str(result))
 
     @traceable(run_type="llm", name="fast_llm.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:
-        """Wave 6 보완 — 여러 시스템의 monitoring 결과 사이에 공통 패턴이 있는지 비교."""
+        """여러 시스템의 monitoring 결과 사이에 공통 패턴이 있는지 비교."""
         mon = [c["data"] for c in collected if c["source"] == "monitoring"]
         degraded = [d["system_name"] for d in mon if d.get("status") != "healthy"]
         if len(degraded) >= 2:
@@ -56,7 +56,7 @@ class FastLLM(FakeLLM):
 
     @traceable(run_type="llm", name="fast_llm.chat")
     async def chat(self, query: str, history: list[dict], on_token=None) -> tuple[str, dict]:
-        """Wave 5의 direct 경로 + Wave 12 증명용 — 히스토리에서 이름을 기억해낸다.
+        """히스토리에서 이름을 기억해낸다.
 
         fake 백엔드는 실제 네트워크 호출이 없어 토큰 단위로 쪼갤 대상이 없다 —
         ollama_llm.py와 인터페이스(on_token 콜백)만 맞추고 결과를 한 번에 반환한다."""
@@ -83,7 +83,7 @@ class QualityLLM(FakeLLM):
     @traceable(run_type="llm", name="quality_llm.write")
     async def write(self, query: str, collected: list[dict], attempt: int,
               feedback: str | None, on_token=None) -> tuple[str, dict]:
-        """Wave 8 재현: 1차 초안은 의도적으로 저품질(너무 짧음) → validator가 반려하면
+        """1차 초안은 의도적으로 저품질(너무 짧음) → validator가 반려하면
         피드백을 반영한 구조화된 2차 초안을 내놓는다.
 
         fake 백엔드는 실제 네트워크 호출이 없어 토큰 단위로 쪼갤 대상이 없다 —

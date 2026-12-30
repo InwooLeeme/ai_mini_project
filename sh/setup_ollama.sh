@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# all_total_vue — 로컬 Ollama 환경을 구성하는 스크립트.
+# 로컬 Ollama 환경을 구성하는 스크립트.
 #
-# 이 실습에 필요한 모델(기본 qwen3:0.6b / qwen3:8b / embeddinggemma:300m)이 이미 받아져 있으면 그대로
+# 이 프로젝트에 필요한 모델(기본 qwen3:0.6b / qwen3:8b / embeddinggemma:300m)이 이미 받아져 있으면 그대로
 # 재사용하고(삭제·재다운로드 없음), 없는 모델만 새로 받는다.
 #
 # "모델이 이상하게 응답한다", "처음부터 깨끗하게 다시 세팅하고 싶다" 할 때는
@@ -51,7 +51,7 @@ if ready; then
     echo "실행 중인 ollama serve를 그대로 사용합니다."
 else
     echo "모델 확인을 위해 ollama serve를 임시로 띄웁니다..."
-    nohup ollama serve > /tmp/all_total_vue_ollama_setup.log 2>&1 &
+    nohup ollama serve > /tmp/incident_response_ollama_setup.log 2>&1 &
     STARTED_OLLAMA=$!
     for _ in $(seq 1 30); do
         ready && break

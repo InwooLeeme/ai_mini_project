@@ -1,54 +1,14 @@
-"""실제 기록의 잘못된 피드백과 알림 삭제를 회귀 평가가 놓치지 않는지 검사한다."""
+"""실제로 잘못 반려된 기록으로 재작성과 제한된 답변이 원문 알림을 보존하는지 검사한다."""
 import copy
 import json
 from pathlib import Path
 
 import pytest
 
-FIXTURE = Path(__file__).resolve().parents[1] / 'evaluation/fixtures/alert-feedback.json'
 
-
-def test_recorded_false_rejection_does_not_satisfy_attribution_policy():
-    from evaluation.alert_regression import attribution_feedback_ok
-    original = json.loads(FIXTURE.read_text())
-    assert not attribution_feedback_ok(original['recorded_review']['checks'])
-    corrected = copy.deepcopy(original['recorded_review']['checks'])
-    temporal = next(c for c in corrected if c['criterion'] == 'temporal')
-    temporal.update(reason='ALERT_ATTRIBUTION: 알림 출처를 명시해야 합니다.',
-                    correction='cache-service의 모니터링 알림에 따르면 최근 6시간 동안 메모리가 증가했습니다.')
-    assert attribution_feedback_ok(corrected)
-
-
-@pytest.mark.parametrize('draft,expected', [
-    ('cache-service의 모니터링 알림에 따르면 최근 6시간 동안 메모리가 증가했습니다. 힙 한계 근접 알림도 있습니다.', True),
-    ('cache-service 메모리 89%입니다. 증가하는지 확인이 필요합니다.', False),
-    ('payments-service의 모니터링 알림에 따르면 최근 6시간 동안 메모리가 증가했습니다.', False),
-    ('cache-service는 6시간 동안 메모리가 증가했습니다.', False),
-])
-def test_retention_screen_distinguishes_reported_alert_from_generic_uncertainty(draft, expected):
-    from evaluation.alert_regression import retention_signals
-    assert retention_signals(draft)['attributed_memory_trend'] is expected
-
-
-def test_negative_cases_remove_generated_analysis_and_only_relevant_alerts():
-    from evaluation.alert_regression import load_fixture, regression_cases
-    fixture = load_fixture()
-    original = copy.deepcopy(fixture)
-    cases = {c['id']: c for c in regression_cases(fixture)}
-    absent = cases['no_alert']['collected']
-    assert all(c['source'] != 'analysis' for c in absent)
-    assert next(c for c in absent if c['source'] == 'monitoring' and c['data']['system_name'] == 'cache-service')['data']['alerts'] == []
-    assert fixture == original
-    assert set(cases) == {'original', 'attributed', 'no_alert', 'other_metric', 'other_system', 'restart_89'}
-
-
-def test_preflight_does_not_call_models_or_read_credentials(monkeypatch):
-    from evaluation import alert_regression
-    import dotenv
-    def forbidden(*args, **kwargs):
-        pytest.fail('preflight must not load credentials')
-    monkeypatch.setattr(dotenv, 'dotenv_values', forbidden)
-    assert alert_regression.main([]) == 0
+def load_fixture():
+    path = Path(__file__).parent / 'fixtures/alert-feedback.json'
+    return json.loads(path.read_text(encoding='utf-8'))
 
 
 @pytest.mark.parametrize('feedback_kind', ['attribution', 'recorded'])
@@ -60,10 +20,13 @@ def test_graph_rewrite_transports_alerts_and_feedback_to_real_adapters(monkeypat
     from agent import graph
     from agent.openai_llm import OpenAILLM, OpenAIQualityLLM
     from agent.validation import AnswerValidator, CRITERIA
-    from evaluation.alert_regression import load_fixture, regression_cases, retention_signals
 
     fixture = load_fixture()
-    corrected = regression_cases(fixture)[1]['draft']
+    corrected = fixture['draft'].replace(
+        '`cache-service`는 메모리 사용량이 89%로 높고 지속적으로 증가하고 있습니다.',
+        '`cache-service`는 메모리 사용량이 89%입니다. 모니터링 알림에 따르면 최근 6시간 동안 '
+        '메모리 사용량이 증가했고 힙 한계에 근접했습니다.')
+    assert corrected != fixture['draft']
     review = copy.deepcopy(fixture['recorded_review'])
     if feedback_kind == 'attribution':
         temporal = next(c for c in review['checks'] if c['criterion'] == 'temporal')
@@ -110,30 +73,6 @@ def test_graph_rewrite_transports_alerts_and_feedback_to_real_adapters(monkeypat
     assert state['validation_attempts'] == 2
     assert state['validation_status'] == 'passed'
     assert state['final'] == corrected
-    assert all(retention_signals(state['final']).values())
-
-
-@pytest.mark.parametrize('status,expected_writes', [('rejected', 2), ('unavailable', 1)])
-def test_evaluation_does_not_pass_exhausted_or_unavailable_rewrites(status, expected_writes):
-    import asyncio
-    from agent.validation import ValidationResult, Issue
-    from evaluation.alert_regression import evaluate, load_fixture
-    fixture = load_fixture()
-    class Validator:
-        calls = 0
-        async def validate(self, *args):
-            self.calls += 1
-            current = 'rejected' if self.calls <= 6 else status
-            return ValidationResult(current, (Issue('temporal', '', 'test', 'test'),), (), {}, 0, True)
-    class Writer:
-        async def write(self, *args):
-            return fixture['draft'], {}
-    records = []
-    asyncio.run(evaluate(fixture, Writer(), Validator(), records.append))
-    rewrites = [r for r in records if r['kind'] == 'rewrite']
-    assert len(records) == 8
-    assert len(rewrites) == 2
-    assert all(r['writes'] == expected_writes and not r['passed'] for r in rewrites)
 
 
 @pytest.mark.parametrize('transport', ['http', 'sse'])
@@ -145,7 +84,6 @@ def test_limited_final_response_and_history_preserve_original_alerts(transport, 
     from agent.evidence import CollectionResult, Evidence
     from agent.graph import build_graph
     from agent.validation import AnswerValidator
-    from evaluation.alert_regression import load_fixture
 
     fixture = load_fixture()
     original = copy.deepcopy(fixture)
@@ -216,7 +154,6 @@ def test_limited_final_response_and_history_preserve_original_alerts(transport, 
 @pytest.mark.parametrize('alerts', [[], None])
 def test_limited_answer_without_alerts_does_not_invent_or_leak_other_targets(alerts):
     from agent.validation import limited_answer
-    from evaluation.alert_regression import load_fixture
     fixture = load_fixture()
     cache = fixture['collected'][1]['data']
     if alerts is None:

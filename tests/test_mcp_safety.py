@@ -431,9 +431,9 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         client = MCPClient()
         await client.start()
         try:
-            self.assertEqual(await client.find_resource_template("get_api_doc"),
-                             ("docs", "docs://api-reference/{section}"))
-            self.assertIn("토큰", await client.read_resource("docs://api-reference/auth", "docs"))
+            self.assertEqual(await client.find_resource_template("get_incident_runbook"),
+                             ("ops", "runbook://incident-response/{incident_type}"))
+            self.assertIn("CPU", await client.read_resource("runbook://incident-response/cpu-spike", "ops"))
             server = await client.find_prompt("incident_analysis_prompt")
             self.assertEqual(server, "ops")
             self.assertIn("web-01", await client.get_prompt("incident_analysis_prompt",

@@ -84,7 +84,6 @@ python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발
 | `LLM_BACKEND` | `fake` | 답변 생성 백엔드: `fake` / `ollama` / `openai` / `claude` |
 | `RAG_BACKEND` | `ollama` | 런북 임베딩·선택 백엔드: `ollama` / `openai` / `claude`. `claude`는 임베딩 대신 키워드 검색으로 후보를 찾으며, `claude`로 답변할 때의 기본값. `fake`로 답변할 때 비워 두면 RAG 없이 규칙으로 런북을 고름 |
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
-| `SUPERVISOR_VERSION` | `v2` | `v1`이면 검증·RAG 없는 legacy 선형 파이프라인 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
 | `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·일반 대화·비교 분석 / Writer 모델 |
 | `OPENAI_VALIDATOR_MODEL` | `gpt-4o` | 답변 검증 모델 (Writer와 별도 설정) |
@@ -104,7 +103,6 @@ python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | `GET` | `/health` | 상태와 적용된 백엔드·모델 정보 |
-| `GET` | `/version` | 실행 중인 supervisor 버전 |
 | `POST` | `/chat` | 답변과 메타데이터(`langsmith_run_id` 포함) 반환 |
 | `GET` | `/chat/stream` | SSE로 노드 이벤트를 전송하고 최종 답변 후 `[DONE]` |
 
@@ -126,5 +124,3 @@ sh sh/test.sh     # pytest 회귀·평가 테스트
 ```bash
 git config core.hooksPath .githooks
 ```
-
-실제 모델을 호출하는 회귀 평가와 LangSmith 비교 실험은 [evaluation/README.md](../evaluation/README.md)를 참고하세요.
