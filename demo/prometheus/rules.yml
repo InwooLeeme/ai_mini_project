@@ -1,0 +1,38 @@
+# 사용률은 컨테이너 한도 대비 백분율이다. 알림 기준은 런북의 조치 기준보다 낮거나 같게 둔다.
+groups:
+  - name: service-metrics
+    rules:
+      - record: service:cpu_percent
+        expr: 100 * rate(process_cpu_seconds_total[30s]) / on(service) service_cpu_limit_cores
+      - record: service:memory_percent
+        expr: 100 * process_resident_memory_bytes / on(service) service_memory_limit_bytes
+      - record: service:latency_p95_seconds
+        expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[30s])))
+
+  - name: service-alerts
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 15s
+        annotations:
+          summary: "service is not responding to monitoring"
+      - alert: HighCpu
+        expr: service:cpu_percent > 80
+        for: 30s
+        annotations:
+          summary: 'CPU {{ $value | printf "%.0f" }}% (threshold 80%)'
+      - alert: HighMemory
+        expr: service:memory_percent > 80
+        for: 30s
+        annotations:
+          summary: 'memory {{ $value | printf "%.0f" }}% (threshold 80%)'
+      - alert: MemoryClimbing
+        expr: deriv(service:memory_percent[2m]) * 60 > 3
+        for: 30s
+        annotations:
+          summary: 'memory usage climbing {{ $value | printf "%.0f" }}%p per minute'
+      - alert: HighLatency
+        expr: service:latency_p95_seconds > 1
+        for: 30s
+        annotations:
+          summary: 'p95 latency {{ $value | printf "%.1f" }}s (threshold 1.0s)'

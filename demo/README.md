@@ -1,0 +1,54 @@
+# 장애 데모
+
+실제로 실행되는 서비스 두 개에 장애를 일으키고 Prometheus로 관측합니다. 에이전트가 고정된 예제 데이터가 아닌 실시간 수치로 진단하게 하기 위한 환경입니다.
+
+> 지금은 환경만 준비되어 있고, 에이전트는 아직 이 Prometheus를 조회하지 않습니다.
+
+```mermaid
+flowchart LR
+    T["결제 요청<br/>초당 5건"] --> P["payments-service"]
+    P --> C["cache-service"]
+    M["Prometheus<br/>5초마다 수집"] -.-> P
+    M -.-> C
+```
+
+## 실행
+
+Docker가 필요합니다. 명령은 프로젝트 루트에서 실행합니다.
+
+```bash
+docker compose -f demo/compose.yml up -d --build   # 시작
+python demo/fault.py status                        # 약 1분 뒤 현재 수치 확인
+docker compose -f demo/compose.yml down            # 종료
+```
+
+컨테이너마다 메모리는 256MB, CPU는 0.5코어로 제한합니다. 포트(9090, 9101, 9102)는 이 PC에서만 접속할 수 있습니다.
+
+## 장애
+
+| 명령 | 일어나는 일 | 관측되는 현상 | 원인 |
+|---|---|---|---|
+| `start memory-leak` | 캐시가 항목을 지우지 않음 | cache-service 메모리가 1분에 약 23%p씩 늘어 3분쯤 뒤 90%를 넘고 95%에서 멈춤 | cache-service |
+| `start cpu-overload` | 무거운 계산을 반복 | payments-service CPU가 한도의 약 98% | payments-service |
+| `start slow-cache` | 캐시 응답이 1.4초 늦어짐 | **두 서비스 모두** p95 지연이 약 1.5초 | cache-service |
+
+```bash
+python demo/fault.py start memory-leak              # 15분 뒤 자동으로 꺼짐
+python demo/fault.py start cpu-overload --minutes 5
+python demo/fault.py stop                           # 모든 장애 끄기
+```
+
+켜진 장애는 Prometheus 지표에 넣지 않습니다. 진단하는 쪽이 정답을 볼 수 없어야 하기 때문입니다.
+
+## 그래프
+
+![cache-service 메모리가 95%까지 오른 뒤 장애가 꺼지며 돌아오는 그래프](../doc/images/demo-memory-leak.png)
+
+| 지표 | 주소 |
+|---|---|
+| CPU | [service:cpu_percent](http://localhost:9090/query?g0.expr=service%3Acpu_percent&g0.tab=graph&g0.range_input=30m) |
+| 메모리 | [service:memory_percent](http://localhost:9090/query?g0.expr=service%3Amemory_percent&g0.tab=graph&g0.range_input=30m) |
+| p95 지연 | [service:latency_p95_seconds](http://localhost:9090/query?g0.expr=service%3Alatency_p95_seconds&g0.tab=graph&g0.range_input=30m) |
+| 알림 | [Alerts](http://localhost:9090/alerts) |
+
+알림 기준은 `prometheus/rules.yml`에 있습니다.

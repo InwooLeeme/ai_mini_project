@@ -1,0 +1,39 @@
+# 실행: docker compose -f demo/compose.yml up -d --build
+# 포트는 이 PC에서만 접속할 수 있게 127.0.0.1에 연다.
+name: incident-demo
+
+x-service: &service
+  build: .
+  image: incident-demo-service
+  mem_limit: 256m
+  memswap_limit: 256m
+  cpus: 0.5
+  restart: unless-stopped
+
+services:
+  cache-service:
+    <<: *service
+    environment:
+      SERVICE_NAME: cache-service
+    ports: ["127.0.0.1:9102:8000"]
+
+  payments-service:
+    <<: *service
+    environment:
+      SERVICE_NAME: payments-service
+      CACHE_URL: http://cache-service:8000
+    ports: ["127.0.0.1:9101:8000"]
+    depends_on: [cache-service]
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2h
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+    ports: ["127.0.0.1:9090:9090"]
+    mem_limit: 256m
+    cpus: 0.5
+    restart: unless-stopped
