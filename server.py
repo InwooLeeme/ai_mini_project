@@ -22,6 +22,7 @@ from langsmith.run_helpers import get_current_run_tree
 from pydantic import BaseModel
 
 from agent.mcp_errors import MCPCallError
+from agent.monitoring import monitoring_backend
 from agent.request_guard import reject_cross_site
 from agent.run_metrics import RunMetrics, start_run, prompt_version
 from agent.runtime import AgentRuntime, create_runtime
@@ -64,6 +65,7 @@ async def health(request: Request):
     return {"status": "ok", "instance_id": app.state.instance_id,
             "creation_count": app.state.creation_count,
             "llm_backend": app.state.llm_backend,
+            "monitoring": monitoring_backend(),
             "fast_llm": app.state.deps.fast_llm.name,
             "quality_llm": app.state.deps.quality_llm.name,
             "validator_llm": getattr(validator_model, "name", None)}

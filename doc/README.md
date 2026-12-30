@@ -221,6 +221,7 @@ sequenceDiagram
 | | `model_factory.py` | 환경 변수에 따른 fast · Writer · Validator 모델 생성 |
 | 그래프 | `graph.py` | LangGraph 노드와 엣지 |
 | 단계별 로직 | `targets.py` | 대상 시스템 판별, 확인 응답 분류 |
+| | `monitoring.py` | 예제 파일 또는 Prometheus에서 수치 조회 |
 | | `evidence.py` | 조사 자료 수집 Interface와 MCP 구현 |
 | | `rag.py` | 런북 임베딩 검색과 시스템별 근거 선택 |
 | | `lexical.py` | 임베딩 없는 런북 키워드 검색(BM25) |

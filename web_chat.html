@@ -387,11 +387,11 @@ const MarkdownView = {
 
 const BACKEND_NAMES = { openai: 'OpenAI', claude: 'Claude', ollama: 'Ollama(로컬)' };
 
-// data/monitoring.json에 장애 지표가 있는 시스템으로 골라, 눌렀을 때 실제 진단 흐름이 나오게 한다.
+// 예제 파일과 Prometheus에 모두 있는 시스템으로 골라, 눌렀을 때 실제 진단 흐름이 나오게 한다.
 const EXAMPLES = [
-  'auth-service 로그인 응답이 느려졌어요. 원인 확인해주세요',
   'payments-service CPU 사용률이 너무 높아요. 어떻게 조치하나요?',
   'cache-service 메모리가 계속 오르고 있어요',
+  'payments-service와 cache-service를 비교해서 공통 원인을 진단해주세요',
 ];
 
 const STEP_LABELS = {
@@ -467,7 +467,7 @@ createApp({
     fetch('/health').then(r => r.json()).then(h => {
       backend.value = h.llm_backend === 'fake'
         ? { state: 'test', text: '테스트 모드 · 가짜 응답' }
-        : { state: 'real', text: BACKEND_NAMES[h.llm_backend] ?? h.llm_backend,
+        : { state: 'real', text: (BACKEND_NAMES[h.llm_backend] ?? h.llm_backend) + (h.monitoring === 'prometheus' ? ' · Prometheus' : ''),
             models: `${modelName(h.fast_llm)} / ${modelName(h.quality_llm)}` };
     }).catch(() => {
       backend.value = { state: 'offline', text: '서버 연결 안 됨' };

@@ -2,8 +2,6 @@
 
 실제로 실행되는 서비스 두 개에 장애를 일으키고 Prometheus로 관측합니다. 에이전트가 고정된 예제 데이터가 아닌 실시간 수치로 진단하게 하기 위한 환경입니다.
 
-> 지금은 환경만 준비되어 있고, 에이전트는 아직 이 Prometheus를 조회하지 않습니다.
-
 ```mermaid
 flowchart LR
     T["결제 요청<br/>초당 5건"] --> P["payments-service"]
@@ -23,6 +21,16 @@ docker compose -f prometheus/compose.yml down            # 종료 (수집한 기
 ```
 
 컨테이너마다 메모리는 256MB, CPU는 0.5코어로 제한합니다. 포트(9090, 9101, 9102)는 이 PC에서만 접속할 수 있습니다.
+
+## 에이전트 연결
+
+`.env`에 아래 줄을 추가하고 `server.py`를 다시 켭니다. 화면 위쪽에 `Prometheus`가 표시되면 연결된 것입니다.
+
+```bash
+MONITORING_BACKEND=prometheus
+```
+
+장애를 켜고 1분쯤 뒤에 질문하면 그 순간의 수치로 답합니다. Prometheus가 꺼져 있으면 예제 값으로 대신하지 않고 연결하지 못했다고 안내합니다.
 
 ## 장애
 

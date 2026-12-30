@@ -1,22 +1,13 @@
 """시스템 이름 판별과 조사 대상 제한을 모델 백엔드와 독립적으로 적용한다."""
-import json
 import re
 from dataclasses import dataclass
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Literal
 
+from .monitoring import monitored_systems
 
-def load_known_systems() -> frozenset[str]:
-    """실제 모니터링 목록을 사용한다. 읽기 실패를 임의의 기본 대상으로 숨기지 않는다."""
-    path = Path(__file__).resolve().parents[1] / "data/monitoring.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not data:
-        raise ValueError("모니터링 시스템 목록이 비어 있거나 잘못되었습니다")
-    return frozenset(data)
-
-
-KNOWN_SYSTEMS = load_known_systems()
+KNOWN_SYSTEMS = monitored_systems()
 _IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)+")
 _ALIAS_HINTS = {
     "결제": "payments-service", "인증": "auth-service", "캐시": "cache-service",
