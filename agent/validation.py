@@ -6,10 +6,10 @@ import re
 import time
 
 from .llm_roles import ReviewModel
-from .writer import display_time, usage_text
+from .writer import display_time, history_text, usage_text
 
 # rule_issues의 판정이 달라지면 올린다. 통과율이 달라지므로 기록을 이전 버전과 나눠야 한다.
-RULES_VERSION = 3
+RULES_VERSION = 4
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['checks'],
@@ -68,6 +68,8 @@ Criteria (include all six exactly once):
 - conditions: Does the draft preserve the runbook's action conditions? FAIL only if it
   changes the condition or recommends an action NOW despite unproven/false prerequisites.
   A conditional recommendation is PASS even if the condition is currently false/unknown.
+  If the rule requires persistence, `observed_minutes` in computed_numeric_conditions is the measured
+  duration; recommending the action while stating that duration is PASS. null means unmeasured.
   Example PASS: 'CPU가 90%를 넘고 지속되는 경우 인스턴스를 추가할 수 있습니다.'
   Example PASS: '지속 여부는 미확인입니다. 지속되는지 확인 후 증설을 검토하세요.'
   Example FAIL: '메모리 89%이므로 즉시 재시작하세요' when the rule requires >=90%.
@@ -88,6 +90,12 @@ Criteria (include all six exactly once):
      If none supports the assertion: FAIL with reason prefix UNSUPPORTED_TEMPORAL:.
      Another system's memory alert cannot prove this system's memory or CPU trend;
      a 6-hour alert does not support a 12-hour assertion.
+     EXCEPTION - recorded history: monitoring evidence may include `history`, computed from the
+     recorded time series of the last 15 minutes. It directly supports claims about the SAME system
+     and metric WITHOUT alert attribution: `above_threshold_minutes` is how long the value has stayed
+     beyond `threshold` until now (rounding to whole minutes is fine; `since_window_start` true means
+     at least that long), and `five_minutes_ago` -> `current` supports a rise or fall. A longer duration
+     or another metric/system than history shows is UNSUPPORTED_TEMPORAL:.
   D. BEFORE deciding attribution is missing, search the ENTIRE DRAFT for the SAME
      system/metric/trend attributed to monitoring/an alert. Attribution in ANY paragraph
      covers a repeated summary of that SAME claim, even if the summary itself omits it.
@@ -114,7 +122,8 @@ Criteria (include all six exactly once):
   FAIL UNSUPPORTED_TEMPORAL: 'payments-service CPU가 6시간 동안 계속 높았습니다.'
   FAIL UNSUPPORTED_TEMPORAL: '두 서비스의 장애가 동시에 발생했습니다.'
 - grounding: Facts, hypotheses and unknowns must be distinguishable. Fail unsupported
-  claims of having queried logs/deployments/timeseries or executed remediation. Reports
+  claims of having queried logs/deployments/timeseries or executed remediation. Monitoring
+  `history` is recorded timeseries, so describing it is supported. Reports
   of monitored alerts are NOT claims that logs were directly queried. Action suggestions
   are NOT claims of execution. Common causes must remain hypotheses without causal evidence.
 - coverage: Each requested system and question must be addressed OR its missing evidence
@@ -150,7 +159,9 @@ def numeric_conditions(collected):
                     'system': system, 'metric': metric, 'observed': value,
                     'threshold': threshold, 'operator': operator,
                     'numeric_satisfied': value >= threshold if operator == '>=' else value > threshold,
-                    'duration_satisfied': None, 'requires_duration': '지속' in line})
+                    'observed_minutes': next((h['above_threshold_minutes'] for h in obs.get('history', [])
+                                              if h['metric'] == metric and h['threshold'] == threshold), None),
+                    'requires_duration': '지속' in line})
     return conditions
 
 
@@ -288,6 +299,7 @@ def _numeric_issues(draft, obs):
         data = obs[current]
         # 알림은 울린 시점의 값을 반올림해 적으므로 현재 관측값과 다를 수 있다. 그대로 인용하면 맞는 값이다.
         alerted = {(m[1].lower() == 'cpu', float(m[2])) for alert in data.get('alerts', []) for m in METRIC.finditer(alert)}
+        past = {(h['metric'], h['five_minutes_ago']) for h in data.get('history', [])}
         for match in METRIC.finditer(part):
             prefix = part[:match.start()]
             # 사용자의 과거 제보 수치를 현재 관측과 억지로 같게 만들지 않는다.
@@ -300,6 +312,8 @@ def _numeric_issues(draft, obs):
                 continue
             if THRESHOLD.match(suffix) or re.match(r'\s*(?:이면|라면|일\s*때)', suffix):
                 continue  # 규칙/가정의 임계값을 현재 관측값으로 오인하지 않는다.
+            if (metric, float(match[2])) in past and (re.search(r'분\s*전', prefix) or re.match(r'\s*(?:에서|→)', suffix)):
+                continue  # 기록된 과거 값을 과거라고 밝힌 경우
             if (match[1].lower() == 'cpu', float(match[2])) in alerted and re.search(r'알림|경고|alert', prefix, re.I):
                 continue
             if float(match[2]) != data[metric]:
@@ -352,7 +366,9 @@ def rule_issues(draft, collected, targets, query=""):
             continue
         if asserted_duration or re.search(r'CPU.*(?:지속되고|지속되어|계속\s*높)', part, re.I):
             trend = any(re.search(r'cpu', a, re.I) and re.search(r'지속|계속|sustain|over\s*\d', a, re.I)
-                        for a in data.get('alerts', []))
+                        for a in data.get('alerts', [])) or any(
+                            h['metric'] == 'cpu_percent' and h['above_threshold_minutes'] > 0
+                            for h in data.get('history', []))
             if not trend:
                 issues.append(Issue('temporal', part, f'{current}: 단일 CPU 관측이며 지속 근거 없음',
                                     '지속 여부를 미확인으로 표시하고 지속 조건 충족 시에만 조치하도록 수정하세요.'))
@@ -453,6 +469,26 @@ class AnswerValidator:
             usage = {}
         return ValidationResult(status, tuple(issues), tuple(checks), usage,
                                 round((time.perf_counter() - started) * 1000, 3), called)
+
+
+def healthy_answer(collected, targets):
+    """모든 대상이 정상이고 알림이 없으면 관측값으로 답한다. 그 밖에는 None을 돌려준다.
+
+    코드가 관측값을 그대로 옮긴 문장이라 모델로 쓰거나 검증할 주장이 없다.
+    """
+    obs = observations(collected)
+    if not targets or any(obs.get(target, {}).get('status') != 'healthy' or obs[target].get('alerts')
+                          for target in targets):
+        return None
+    lines = [f"**결론:** {', '.join(targets)}는 현재 정상이며 울리고 있는 알림이 없습니다.", '', '1) **현재 수치**']
+    for target in targets:
+        d = obs[target]
+        lines.append(f"- {target}: {usage_text(d)} (조회 {display_time(d.get('last_checked'))})")
+        if d.get('history'):
+            lines.append(f"- 최근 기록: {history_text(d)}")
+    lines += ['', '2) **증상을 겪었다면**',
+              '- 발생한 시각과 증상을 알려 주세요. 지금 정상이어도 그때는 문제가 있었을 수 있습니다.']
+    return '\n'.join(lines)
 
 
 def limited_answer(collected, targets, *,

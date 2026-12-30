@@ -157,3 +157,17 @@ def test_fake_backend_starts_without_rag_service(monkeypatch, llm, rag, indexed)
 
     monkeypatch.setattr(runtime, "build_retriever", build)
     assert asyncio.run(runtime.default_retriever(StubMCP())) == ("retriever" if indexed else None)
+
+
+@pytest.mark.parametrize("status,expected", [(401, "API 키"), (403, "API 키"), (429, "연결하지 못해")])
+def test_rejected_api_key_is_explained(status, expected):
+    app, store, _ = make_test_app()
+
+    async def route(query):
+        request = httpx.Request("POST", "https://model.test")
+        raise httpx.HTTPStatusError("거절", request=request, response=httpx.Response(status, request=request))
+    with TestClient(app) as client:
+        app.state.deps.fast_llm.route = route
+        response = client.post("/chat", json={"message": "web-01 장애 진단"})
+        assert response.status_code == 503 and expected in response.json()["detail"]
+        assert store.load("default")[-1]["content"] == response.json()["detail"]

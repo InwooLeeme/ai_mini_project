@@ -13,6 +13,24 @@ def usage_text(data: dict) -> str:
     return f"CPU {data['cpu_percent']}%, 메모리 {data['memory_percent']}%"
 
 
+METRIC_NAMES = {"cpu_percent": ("CPU", "%"), "memory_percent": ("메모리", "%"),
+                "latency_p95_seconds": ("p95 지연", "초")}
+
+
+def history_text(data: dict) -> str:
+    """수집 기록 요약을 문장으로 바꾼다. 기록이 없는 예제 데이터는 빈 문자열이다."""
+    parts = []
+    for item in data.get("history", []):
+        name, unit = METRIC_NAMES[item["metric"]]
+        past = item.get("five_minutes_ago")
+        text = f"{name} {'5분 전 기록 없음' if past is None else f'5분 전 {past}{unit}'} → 현재 {item['current']}{unit}"
+        if item["above_threshold_minutes"]:
+            text += (f", 기준 {item['threshold']}{unit} 초과가 {item['above_threshold_minutes']}분"
+                     f"{' 이상' if item.get('since_window_start') else ''} 이어짐")
+        parts.append(text)
+    return "; ".join(parts)
+
+
 def build_writer_prompt(query: str, collected: list[dict], feedback: str | None) -> tuple[str, str]:
     """근거의 순서와 표현을 보존하고 입력을 변경하지 않는 순수 함수다."""
     system = ("당신은 장애 대응 중인 운영자에게 답하는 ICT 운영 보고 작성자다. 수집된 사실만 사용해 "
@@ -33,7 +51,8 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
             d = c["data"]
             facts.append(f"- 모니터링 {d['system_name']}: 상태={d['status']}, "
                          f"{usage_text(d)}, "
-                         f"조회 시각={display_time(d.get('last_checked'))}, 알림 {len(d['alerts'])}건 {d['alerts']}")
+                         f"조회 시각={display_time(d.get('last_checked'))}, 알림 {len(d['alerts'])}건 {d['alerts']}"
+                         + (f"\n  최근 기록: {history_text(d)}" if d.get("history") else ""))
         elif c["source"] == "runbook":
             facts.append(f"- runbook 참고 절차 (실행 결과 아님), 출처: {c.get('uri', '(기존 문서)')}\n{c['data'].strip()}")
         elif c["source"] == "analysis":
@@ -49,6 +68,8 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
                "알림 임계값과 런북 조치 임계값은 다른 기준이므로 구분하라. "
                "현재 관측·알림·가설·미확인을 구분하고, 단일 수치로 지속을 단정하지 마라. "
                "지속 조건이 있는 조치에는 현재 지속 여부의 확인/미확인을 먼저 명시하라. "
+               "관측에 '최근 기록'이 있으면 그 지속 시간과 변화로 지속 여부와 추세를 판단하고, 확인한 것을 미확인이라고 쓰지 마라. "
+               "지속 시간이 1분 미만이면 지속으로 보지 말고 재조회를 안내하라. "
                "제보와 현재 관측이 다르면 발생 시각과 해당 구간 확인을 안내하라. "
                "각 문서의 조건과 임계값을 보존하고, 여러 문서의 서로 다른 절차를 임의로 섞지 마라."
                " 알림이 보고한 추세·기간·위험 신호는 '<시스템명>의 모니터링 알림에 따르면'으로 출처를 밝혀라. "

@@ -57,8 +57,10 @@ class FixedSearch:
 def test_fixed_notice_is_not_reviewed(error):
     feedbacks, reviewed, events = run(retriever=FixedSearch(error))
     assert feedbacks == reviewed == []
-    assert events[-1]["type"] == "FinalAnswer" and events[-1]["validation_status"] == "limited"
-    assert "런북" in events[-1]["reply"]
+    assert events[-1]["type"] == "FinalAnswer"
+    # 정상인 시스템이라도 검색에 실패했으면 이상 없다고 단정하지 않는다.
+    assert events[-1]["validation_status"] == ("limited" if error else "passed")
+    assert ("런북" if error else "현재 정상") in events[-1]["reply"]
 
 
 def test_rewrite_receives_the_previous_draft():

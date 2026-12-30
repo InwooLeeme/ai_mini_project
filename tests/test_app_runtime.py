@@ -319,7 +319,7 @@ def test_rag_empty_context_is_not_replaced_with_legacy_runbook():
     with TestClient(app) as client:
         app.state.deps.runbook_retriever = Retriever()
         events = decode_sse(client.get("/chat/stream", params={"message": "web-01 장애 진단"}))
-        assert "런북 근거를 찾지 못했습니다" in events[-1]["reply"]
+        assert "현재 정상" in events[-1]["reply"] and events[-1]["validation_status"] == "passed"
         assert "재시작" not in events[-1]["reply"]
         assert not any(e["type"] == "TaskCompleted" and e["source"] == "runbook" for e in events)
         assert len([e for e in events if e["type"] == "DraftWritten"]) == 1

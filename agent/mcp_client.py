@@ -164,6 +164,12 @@ def _monitoring_status(value, system_name):
         valid = False
     alerts = value.get("alerts")
     valid = valid and isinstance(alerts, list) and all(isinstance(item, str) for item in alerts)
+    history = value.pop("history", None) or []
+    valid = valid and isinstance(history, list) and all(isinstance(item, dict) and isinstance(item.get("metric"), str) and all(
+        isinstance(item.get(key), Real) and math.isfinite(item[key]) and item[key] >= 0
+        for key in ("current", "threshold", "above_threshold_minutes")) for item in history)
+    if history:
+        value["history"] = history  # 기록이 없는 예제 데이터에는 빈 항목을 만들지 않는다.
     if not valid:
         raise MCPCallError("invalid_response", "MCP monitoring result violates the requested system/status/metrics contract")
     return value

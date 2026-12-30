@@ -340,7 +340,7 @@ def test_review_receives_computed_conditions_not_model_arithmetic(cpu,memory,cpu
     conditions=context['computed_numeric_conditions']
     assert [(c['metric'],c['threshold'],c['operator'],c['numeric_satisfied']) for c in conditions] == [
         ('cpu_percent',90.0,'>',cpu_ok),('memory_percent',90.0,'>=',memory_ok)]
-    assert conditions[0]['duration_satisfied'] is None
+    assert conditions[0]['observed_minutes'] is None
     assert conditions[0]['system'] == 'payments-service'
 
 
