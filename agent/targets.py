@@ -10,7 +10,7 @@ from typing import Literal
 def load_known_systems() -> frozenset[str]:
     """실제 모니터링 목록을 사용한다. 읽기 실패를 임의의 기본 대상으로 숨기지 않는다."""
     path = Path(__file__).resolve().parents[1] / "data/monitoring.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not data:
         raise ValueError("모니터링 시스템 목록이 비어 있거나 잘못되었습니다")
     return frozenset(data)
@@ -176,7 +176,7 @@ def load_runbook_titles(retriever=None) -> tuple[str, ...]:
     """그래프 생성 시 색인의 원문을 재사용한다. 검색기 없는 비교 경로만 파일을 한 번 읽는다."""
     documents = getattr(retriever, "documents", None)
     texts = ([document.text for document in documents.values()] if documents is not None else
-             [path.read_text() for path in
+             [path.read_text(encoding="utf-8") for path in
               (Path(__file__).resolve().parents[1] / "data/runbooks").glob("*.md")])
     titles = []
     for text in texts:
@@ -188,14 +188,28 @@ def load_runbook_titles(retriever=None) -> tuple[str, ...]:
     return tuple(titles)
 
 
+_TITLE_REQUEST = re.compile(r"(.+) (?:찾아줘|찾아주세요|보여줘|보여주세요)[.!?]?")
+
+
+def requested_titles(query: str, system_name: str = "") -> set[str]:
+    """'<제목>을 찾아줘' 형태의 질문이 가리킬 수 있는 제목(소문자)을 돌려준다. 아니면 비어 있다.
+
+    제목마다 정규식을 만들면 런북 1만 개에서 요청마다 서버가 0.8초씩 멈추므로 문자열로 비교한다.
+    """
+    request = _TITLE_REQUEST.fullmatch(" ".join(query.split()))
+    if not request:
+        return set()
+    titles = {request[1].lower()}
+    if system_name:
+        name = re.escape(system_name.lower())
+        titles |= {re.sub(rf"^{name}(?:의)? ", "", title) for title in titles}
+    return titles | {title[:-1] for title in titles if title.endswith(("를", "을"))}
+
+
 def is_runbook_request(query: str, titles: tuple[str, ...]) -> bool:
     """시작 때 확보한 제목으로만 검사하므로 요청 경로에서 파일을 읽지 않는다."""
-    query = " ".join(query.split())
-    for title in titles:
-        if re.fullmatch(re.escape(title) + r"(?:를|을)?\s+(?:찾아줘|찾아주세요|보여줘|보여주세요)[.!?]?",
-                        query, re.IGNORECASE):
-            return True
-    return False
+    requested = requested_titles(query)
+    return bool(requested) and any(title.lower() in requested for title in titles)
 
 
 def research_tasks(targets: tuple[str, ...] | list[str]) -> list[dict]:

@@ -14,7 +14,9 @@ import httpx
 from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 
+from .lexical import LexicalIndex
 from .llm_http import post_with_retry, shared_client
+from .targets import requested_titles
 
 
 @dataclass(frozen=True)
@@ -215,8 +217,10 @@ def merge_selections(results):
     for selection, _ in supported:
         ids += [i for i in selection["document_ids"] if i not in ids]
     usage = {}
-    for key in dict.fromkeys(k for _, u in results for k in u):
-        values = [u.get(key) for _, u in results]
+    # 모델을 부르지 않은 시스템은 사용량이 비어 있다. 미측정이 아니라 0이므로 합계에서 뺀다.
+    usages = [u for _, u in results if u]
+    for key in dict.fromkeys(k for u in usages for k in u):
+        values = [u.get(key) for u in usages]
         numeric = [type(v) in (int, float) for v in values]
         if all(numeric):
             usage[key] = sum(values)
@@ -291,9 +295,38 @@ class OpenAIModels:
         return parse_selection(choice["message"]["content"], usage)
 
 
+class ClaudeModels:
+    """키워드 검색으로 좁힌 후보에서 Claude가 근거를 고르게 한다. API 크레딧을 쓴다.
+
+    Claude API에는 임베딩이 없으므로 후보 검색은 lexical.py가 맡는다. 모델에 넘기는 문서 수가
+    일정해 런북이 늘어도 선택 비용은 늘지 않는다.
+    """
+    embedding_model = None
+
+    def __init__(self):
+        self.selection_model = os.getenv("RAG_CLAUDE_SELECTION_MODEL") or "claude-haiku-5-5"
+
+    @traceable(name="runbook_rag.select", run_type="llm")
+    async def select(self, query, observations, documents):
+        from .claude_llm import ClaudeLLM
+        content, usage = await ClaudeLLM(self.selection_model, 0)._chat(
+            SELECTOR_SYSTEM, selection_payload(query, observations, documents),
+            schema=selection_schema(documents))
+        return parse_selection(content, {"selector_model": self.selection_model,
+                                         "selector_total_tokens": usage["tokens"]})
+
+
+def rag_backend():
+    """비워 두면 ollama. 답변에 Claude를 쓰면 추가 준비 없이 켜지도록 런북 선택도 Claude로 한다."""
+    return os.getenv("RAG_BACKEND") or (
+        "claude" if os.getenv("LLM_BACKEND") == "claude" else "ollama")
+
+
 def build_models():
-    """RAG_BACKEND=ollama(기본) | openai."""
-    backend = os.getenv("RAG_BACKEND") or "ollama"
+    """RAG_BACKEND=ollama | openai | claude."""
+    backend = rag_backend()
+    if backend == "claude":
+        return ClaudeModels()
     if backend == "ollama":
         return OllamaModels()
     if backend == "openai":
@@ -301,18 +334,40 @@ def build_models():
     raise ValueError(f"알 수 없는 RAG_BACKEND: {backend}")
 
 
+# 선택 모델에 한 번에 넘기는 후보 수. 평가 질문의 정답이 후보에 남는 비율을 재서 정했다.
+LEXICAL_CANDIDATES = 10
+
+
+_PROCEDURE_REQUEST = re.compile(
+    r"절차|런북|매뉴얼|방법|어떻게|조치|대응|runbook|procedure|\bhow\b", re.IGNORECASE)
+
+
+def nothing_to_select(query, observations):
+    """관측이 모두 정상이고 절차를 요청하지 않았으면 선택 모델의 답은 항상 '근거 없음'이다."""
+    return (bool(observations) and not _PROCEDURE_REQUEST.search(query)
+            and all(o.get("status") == "healthy" and o.get("alerts") == [] for o in observations))
+
+
 class RunbookRetriever:
-    """청크 벡터 검색 → 문서 중복 제거 → 근거 선택 → 원문 컨텍스트 반환."""
+    """청크 벡터 또는 키워드 검색 → 문서 중복 제거 → 근거 선택 → 원문 컨텍스트 반환."""
     @classmethod
-    async def create(cls, documents, embeddings: Embeddings, selector: EvidenceSelector,
+    async def create(cls, documents, embeddings: Embeddings | None, selector: EvidenceSelector,
                      *, explicit_title_selection: bool = True):
-        """작은 코퍼스는 서버 시작 시 한 번 색인한다."""
+        """서버 시작 시 한 번 색인한다. embeddings가 None이면 키워드 색인으로 후보를 찾는다."""
         if not documents or len({d.document_id for d in documents}) != len(documents):
             raise ValueError("비어 있거나 중복된 런북 코퍼스")
         self = cls()
         self.documents = {d.document_id: d for d in documents}
         self.embeddings, self.selector = embeddings, selector
         self.explicit_title_selection = explicit_title_selection
+        self.lexical = None
+        if embeddings is None:
+            self.lexical = LexicalIndex({d.document_id: d.text for d in documents})
+            self.metadata = {"document_count": len(documents),
+                             "top_k_documents_per_system": LEXICAL_CANDIDATES,
+                             "candidate_policy": "lexical_per_symptom",
+                             "context": "selected_full_document", "cache": "startup_memory_index"}
+            return self
         self.chunks = [c for d in documents for c in chunk_document(d)]
         inputs = [f"title: {c.text.splitlines()[0]} | text: {c.text}" for c in self.chunks]
         vectors = await embeddings.embed(inputs)
@@ -330,7 +385,7 @@ class RunbookRetriever:
         """실제 제목 하나를 지정한 조회만 허용한다. 증상 의미나 유사도는 추정하지 않는다."""
         if len(observations) > 1:
             return None
-        prefix = ""
+        system_name = ""
         if observations:
             observation = observations[0]
             # 같은 장애에 알림이 여러 개일 수 있다. 명시적 제목 조회의 범위는
@@ -338,8 +393,11 @@ class RunbookRetriever:
             name = observation.get("system_name", "")
             # 관측한 시스템 이름만 선택적 접두부로 인정하며 임의의 문장은 제거하지 않는다.
             if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
-                prefix = rf"(?:{re.escape(name)}(?:의)? )?"
-        query = " ".join(query.split())
+                system_name = name
+        # 부분 일치는 부정·조건·추가 요청을 놓친다. 괄호 속 제목도 그대로 비교한다.
+        requested = requested_titles(query, system_name)
+        if not requested:
+            return None
         matches = []
         for document in self.documents.values():
             heading = document.text.splitlines()[0]
@@ -348,14 +406,39 @@ class RunbookRetriever:
             title = " ".join(heading.removeprefix("# Runbook: ").split())
             if not title.endswith("대응 절차"):
                 continue
-            # 부분 일치는 부정·조건·추가 요청을 놓친다. 괄호 속 제목도 그대로 비교한다.
-            pattern = prefix + re.escape(title) + r"(?:를|을)? (?:찾아줘|찾아주세요|보여줘|보여주세요)[.!?]?"
-            if re.fullmatch(pattern, query, flags=re.IGNORECASE):
+            if title.lower() in requested:
                 matches.append(document.document_id)
         # 후보 밖 문서를 추가하거나 같은 제목의 여러 문서 중 하나를 임의 선택하지 않는다.
         if len(matches) == 1 and matches[0] in ranked:
             return matches[0]
         return None
+
+    async def _embed_queries(self, query, search_groups):
+        """관측 그룹마다 질문을 임베딩한다."""
+        inputs = ["task: search result | query: " + query + "\n관측: "
+                  + json.dumps(group, ensure_ascii=False) for _, group in search_groups]
+        vectors = await self.embeddings.embed(inputs)
+        if len(vectors) != len(inputs):
+            raise ValueError("질의 임베딩 개수 불일치")
+        vectors = [normalize(vector) for vector in vectors]
+        if any(len(vector) != len(self.vectors[0]) for vector in vectors):
+            raise ValueError("질의 임베딩 차원 불일치")
+        return vectors
+
+    def _rank_by_vector(self, vector):
+        """전체 문서의 유사도와 상위 후보를 돌려준다."""
+        scores = {}
+        for chunk, embedding in zip(self.chunks, self.vectors):
+            score = sum(x*y for x, y in zip(vector, embedding))
+            scores[chunk.document_id] = max(scores.get(chunk.document_id, -1), score)
+        return scores, sorted(scores, key=lambda doc_id: (-scores[doc_id], doc_id))[:3]
+
+    def _rank_by_keyword(self, query, group):
+        """점수는 후보끼리의 상대값이며 유사도가 아니다. 순서는 증상별로 번갈아 뽑은 결과다."""
+        alerts = [alert for observation in group for alert in observation.get("alerts") or []
+                  if isinstance(alert, str)]
+        scores = dict(self.lexical.search([query, *alerts], LEXICAL_CANDIDATES))
+        return scores, list(scores)
 
     @traceable(name="runbook_rag.search", run_type="retriever")
     async def search(self, query: str, observations: list[dict]) -> SearchResult:
@@ -371,23 +454,14 @@ class RunbookRetriever:
             groups.setdefault(name, []).append(observation)
         # 빈 관측도 질문 자체로 한 번 검색한다. 단일 그룹은 기존 입력과 동일하다.
         search_groups = list(groups.items()) or [(None, observations)]
-        inputs = ["task: search result | query: " + query + "\n관측: "
-                  + json.dumps(group, ensure_ascii=False) for _, group in search_groups]
-        vectors = await self.embeddings.embed(inputs)
+        vectors = ([None] * len(search_groups) if self.lexical is not None
+                   else await self._embed_queries(query, search_groups))
         embedded = time.perf_counter()
-        if len(vectors) != len(inputs):
-            raise ValueError("질의 임베딩 개수 불일치")
-        vectors = [normalize(vector) for vector in vectors]
-        if any(len(vector) != len(self.vectors[0]) for vector in vectors):
-            raise ValueError("질의 임베딩 차원 불일치")
         scores, candidate_ids, retrieval_groups, group_candidates = {}, set(), [], []
         for (name, group), vector in zip(search_groups, vectors):
-            system_scores = {}
-            for chunk, embedding in zip(self.chunks, self.vectors):
-                score = sum(x*y for x, y in zip(vector, embedding))
-                system_scores[chunk.document_id] = max(system_scores.get(chunk.document_id, -1), score)
-            system_ranked = sorted(
-                system_scores, key=lambda doc_id: (-system_scores[doc_id], doc_id))[:3]
+            system_scores, system_ranked = (
+                self._rank_by_keyword(query, group) if self.lexical is not None
+                else self._rank_by_vector(vector))
             candidate_ids.update(system_ranked)
             group_candidates.append(system_ranked)
             # 후보 편입 근거는 추적 정보에만 남기고 선택 모델의 입력에는 추가하지 않는다.
@@ -416,16 +490,26 @@ class RunbookRetriever:
         else:
             # 여러 시스템을 한 번에 판정하면 질문이 언급한 장애에 끌려 다른 시스템의
             # 관측 장애 문서를 버린다(C02). 시스템마다 자기 관측과 후보로만 판정한다.
+            async def select(group, group_ids):
+                if nothing_to_select(query, group):
+                    return {"answerable": False, "document_ids": [],
+                            "reason": SELECTION_REASONS["normal_observations"]}, {}
+                return await self.selector.select(query, group, [self.documents[i] for i in group_ids])
+
+            called = sum(not nothing_to_select(query, group) for _, group in search_groups)
             results = await asyncio.gather(*(
-                self.selector.select(query, group, [self.documents[i] for i in group_ids])
+                select(group, group_ids)
                 for (_, group), group_ids in zip(search_groups, group_candidates)))
             for summary, (group_selection, _) in zip(retrieval_groups, results):
                 summary["selected_document_ids"] = (
                     group_selection.get("document_ids")
                     if group_selection.get("answerable") is True else [])
             selection, usage = merge_selections(results)
-            usage = {**usage, "selection_method": "model", "selector_called": True,
-                     "selector_call_count": len(results)}
+            usage = {**usage, "selection_method": "model" if called else "normal_observations",
+                     "selector_called": called > 0, "selector_call_count": called}
+            if not called:
+                usage |= {"selector_input_tokens": 0, "selector_output_tokens": 0,
+                          "selector_reason_code": "normal_observations"}
         selected_at = time.perf_counter()
         if not isinstance(selection, dict) or not isinstance(selection.get("answerable"), bool):
             raise ValueError("근거 선택 결과에 명시적인 판단이 없습니다")
@@ -438,7 +522,7 @@ class RunbookRetriever:
                 or (selection["answerable"] and not ids)):
             raise ValueError("근거 선택 결과가 후보 계약을 위반했습니다")
         # 채택 순서는 모델 출력 순서 대신 검색 순위를 유지한다.
-        usage = {**usage, "retrieval_query_count": len(inputs),
+        usage = {**usage, "retrieval_query_count": len(search_groups),
                  "candidate_count": len(ranked),
                  "retrieval_groups": retrieval_groups,
                  "timings_ms": {
@@ -463,9 +547,10 @@ async def build_retriever(mcp):
             raise ValueError("색인 대상 런북을 MCP에서 찾지 못했습니다")
         documents.append(Document(path.stem, uri, text))
     models = build_models()
-    retriever = await RunbookRetriever.create(documents, models, models)
+    embeddings = None if models.embedding_model is None else models
+    retriever = await RunbookRetriever.create(documents, embeddings, models)
     retriever.metadata.update(
-        rag_backend=os.getenv("RAG_BACKEND") or "ollama",
+        rag_backend=rag_backend(),
         embedding_model=models.embedding_model, selection_model=models.selection_model,
         selection_format="compact_reason_code_v1",
         source_sha256={d.document_id: hashlib.sha256(d.text.encode()).hexdigest() for d in documents})
