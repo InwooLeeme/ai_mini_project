@@ -7,6 +7,8 @@ import time
 
 from .llm_roles import ReviewModel
 
+# rule_issues의 판정이 달라지면 올린다. 통과율이 달라지므로 기록을 이전 버전과 나눠야 한다.
+RULES_VERSION = 2
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['checks'],
@@ -189,6 +191,21 @@ METRIC = re.compile(r'(CPU|메모리|memory)(?:\s*(?:사용률|사용량))?[^\d\
 THRESHOLD = re.compile(r'\s*(?:\*\*)?\s*(?:를\s*)?(?:이상|초과|넘|미만|이하|보다|(?:의\s*)?임계(?:값|치))')
 NEAR_REFERENCE = re.compile(r'\s*(?:\*\*)?\s*에\s*(?:근접|가까)')
 CONDITIONAL = re.compile(r'이면|라면|다면|경우|때에는|미확인|확인.{0,12}필요|확인되지|단정.{0,8}(?:없|않)|아닙|아니|not\b|\bif\b', re.I)
+# 조치를 실제로 권하는 표현. 조치 이름만 나온 제목·기준 설명·"권하지 않습니다"는 권고가 아니다.
+RECOMMENDS = {
+    '재시작': re.compile(
+        r'재시작(?:을|를|이|가)?\s*(?:즉시|바로|먼저|우선)?\s*'
+        r'(?:하(?:세요|십시오|고|여|시기|는\s*것(?:을|이))|해(?:\s*주|\s*야|서|\s*보)|합니다|한다|할\s*것'
+        r'|(?:진행|실행|실시|수행|권장|권고|권|필요|시도)(?!\S*지\s*(?:않|마|말))(?!\S*\s*(?:없|않)))'),
+    '인스턴스': re.compile(
+        r'(?:추가|증설|확장|투입)(?:을|를)?\s*(?:하(?:세요|십시오|고|여)|해(?:\s*주|\s*야|서)|합니다|한다|(?:권장|권고|필요)(?!\S*지\s*않))'
+        r'|(?:띄우|늘리)(?:세요|십시오|고|는\s*것)|(?:띄워|늘려)(?:\s*주|\s*야|서|\s)|(?:띄웁|늘립)니다'),
+}
+# 임계값에 못 미치는데 조건을 충족했다고 쓴 주장. 권고가 없어도 틀린 사실이다.
+CLAIMS_CONDITION_MET = re.compile(r'(?:조건|기준).{0,30}(?:충족(?:합니다|하므로|하여|했|됩|돼|되어)|해당(?:합니다|하므로|하여)|도달(?:했|하였)|넘(?:었|어섰))')
+# 조치를 조건에 묶은 표현. "~하므로"처럼 조건이 이미 성립했다고 보는 말은 포함하지 않는다.
+CONDITIONAL_ACTION = re.compile(
+    r'(?:되|하|이|라|다|으|오르|넘|닿|지|나|보이)면|(?:일|할|될|한|된|넘을|이를)\s*(?:때|경우|시(?=\s|에))|(?:이상|초과|도달|근접)\s*시(?=\s|에|,)')
 INSPECTION_COMPLETED = re.compile(
     r'(?:DNS|방화벽|보안\s*그룹|헬스체크|배포\s*이력|변경\s*(?:사항|이력)|로그|시계열)'
     # 권고·부정·조건절에서 다른 관측을 확인한 절로 넘어가 완료 동사를 붙이지 않는다.
@@ -264,7 +281,8 @@ def _numeric_issues(draft, obs):
     """수치 귀속은 지속성·조치 조건 검사와 분리해 비교한다."""
     issues = []
     for current, part in _numeric_parts(draft, obs):
-        if current is None:
+        if current is None or part.count('|') >= 2:
+            # 표는 열 제목이 시스템을 정하므로 앞 문장의 시스템으로 귀속하면 맞는 값도 틀리게 본다.
             continue  # 대상이 불명확한 주장은 기존 의미 검토에서 판단한다.
         data = obs[current]
         for match in METRIC.finditer(part):
@@ -347,7 +365,9 @@ def rule_issues(draft, collected, targets, query=""):
                 action = ('재시작' if '재시작' in line else '인스턴스' if '인스턴스' in line else None)
                 applicable = ('CPU' in part.upper() if metric == 'cpu_percent'
                               else bool(re.search(r'메모리|memory|OOM|프로세스', part, re.I)))
-                if action and action in part and applicable and not satisfied:
+                if (action and action in part and applicable and not satisfied
+                        and not CONDITIONAL_ACTION.search(part)
+                        and (RECOMMENDS[action].search(part) or CLAIMS_CONDITION_MET.search(part))):
                     issues.append(Issue('conditions', part, f'{current}: {data[metric]}%; 원문: {line}',
                                         '임계값 미충족 상태에서 즉시 조치를 권하지 말고 조건부 절차로 설명하세요.'))
     return issues

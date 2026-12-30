@@ -108,8 +108,8 @@ def track_call(stage: str, model: str):
 
 
 def prompt_version() -> str:
-    """작성·검증 지시가 바뀐 전후의 기록을 섞지 않고 비교하기 위한 식별자."""
-    from .validation import REVIEW_INSTRUCTIONS
+    """작성·검증 지시나 코드 규칙이 바뀐 전후의 기록을 섞지 않고 비교하기 위한 식별자."""
+    from .validation import REVIEW_INSTRUCTIONS, RULES_VERSION
     from .writer import build_writer_prompt
-    text = build_writer_prompt("", [], None)[0] + REVIEW_INSTRUCTIONS
+    text = build_writer_prompt("", [], None)[0] + REVIEW_INSTRUCTIONS + str(RULES_VERSION)
     return hashlib.sha256(text.encode()).hexdigest()[:8]
