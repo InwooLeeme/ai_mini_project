@@ -42,6 +42,7 @@ def world(monkeypatch):
     monkeypatch.setattr(subject.time, "sleep", lambda seconds: state.update(now=state["now"] + seconds))
     monkeypatch.setattr(fault, "set_fault", set_fault)
     monkeypatch.setattr(subject, "ask_agent", ask)
+    monkeypatch.setattr(subject, "clear_history", lambda: state["log"].append(("clear", None, state["now"])))
     monkeypatch.setattr(subject, "extract", lambda answer: (state["found"] or ANSWERS[answer], 0.005))
     return state
 
@@ -62,20 +63,19 @@ def test_all_scenarios_are_scored_and_no_fault_is_left_on(world):
     assert world["active"] == set()
 
 
-def test_previous_fault_is_out_of_the_history_before_the_next_question(world):
+def test_previous_fault_is_erased_before_the_next_one(world):
     subject.run(3, 10, [])
-    stops = []
-    for kind, _, at in world["log"]:
-        if kind == "stop":
-            stops.append(at)
-        elif kind == "ask":
-            earlier = [stop for stop in stops if stop < at]
-            # cpu-spike는 방금 끈 자기 장애가 기록에 남아 있어야 하므로 예외다.
-            own = named("cpu-spike").recover_minutes * 60
-            if earlier and at - earlier[-1] == own:
-                earlier = [stop for stop in earlier if stop < at - own]
-            assert not earlier or at - earlier[-1] >= subject.QUARANTINE_SECONDS
-    assert len(stops) == 24  # 3회 × (장애 상황 6가지 + 두 장애를 함께 켠 상황의 2개)
+    log, checked = world["log"], 0
+    for index, (kind, _, at) in enumerate(log):
+        if kind != "clear":
+            continue
+        stops = [when for name, _, when in log[:index] if name == "stop"]
+        assert not stops or at - stops[-1] >= subject.SETTLE_SECONDS
+        # 지운 뒤 다음 질문까지 5분 전 값이 쌓일 시간이 있고, 그 사이에 켠 장애는 그 상황의 것뿐이다.
+        asked = next(when for name, _, when in log[index:] if name == "ask")
+        assert asked - at >= subject.BASELINE_SECONDS
+        checked += 1
+    assert checked == sum(kind == "ask" for kind, *_ in log) == 24
 
 
 @pytest.mark.parametrize("found,cause,action", [
@@ -116,7 +116,11 @@ def test_spike_is_over_but_still_in_the_history_when_asked(world):
 
 def test_group_limits_the_plan(capsys):
     assert subject.main(["--group", "new", "--repeats", "3"]) == 0
-    assert "상황 4가지 × 3회 = 12건, 약 72분" in capsys.readouterr().out
+    assert "상황 4가지 × 3회 = 12건, 약 78분" in capsys.readouterr().out
+    assert subject.main(["--only", "cache-down,cpu-spike"]) == 0
+    assert "상황 2가지 × 1회" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        subject.main(["--only", "typo"])
 
 
 def test_faults_are_stopped_when_the_agent_fails(world, monkeypatch):

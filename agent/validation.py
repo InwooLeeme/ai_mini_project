@@ -6,10 +6,10 @@ import re
 import time
 
 from .llm_roles import ReviewModel
-from .writer import dependency_text, display_time, history_text, usage_text
+from .writer import METRIC_NAMES, dependency_text, display_time, history_text, recovered, usage_text
 
 # rule_issues의 판정이 달라지면 올린다. 통과율이 달라지므로 기록을 이전 버전과 나눠야 한다.
-RULES_VERSION = 5
+RULES_VERSION = 6
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['checks'],
@@ -70,6 +70,8 @@ Criteria (include all six exactly once):
   A conditional recommendation is PASS even if the condition is currently false/unknown.
   If the rule requires persistence, `observed_minutes` in computed_numeric_conditions is the measured
   duration; recommending the action while stating that duration is PASS. null means unmeasured.
+  If the evidence has no runbook entry, no procedure was found: saying so is PASS, and recommending checks is
+  PASS, but recommending a restart, scaling, rollback or configuration change NOW is FAIL.
   Example PASS: 'CPU가 90%를 넘고 지속되는 경우 인스턴스를 추가할 수 있습니다.'
   Example PASS: '지속 여부는 미확인입니다. 지속되는지 확인 후 증설을 검토하세요.'
   Example FAIL: '메모리 89%이므로 즉시 재시작하세요' when the rule requires >=90%.
@@ -94,7 +96,9 @@ Criteria (include all six exactly once):
      recorded time series of the last 15 minutes. It directly supports claims about the SAME system
      and metric WITHOUT alert attribution: `above_threshold_minutes` is how long the value has stayed
      beyond `threshold` until now (rounding to whole minutes is fine; `since_window_start` true means
-     at least that long), and `five_minutes_ago` -> `current` supports a rise or fall. A longer duration
+     at least that long), and `five_minutes_ago` -> `current` supports a rise or fall.
+     `last_exceeded_minutes_ago` and `peak` support saying the value was beyond `threshold` until that many
+     minutes ago and has since come down (null means it never was in the window). A longer duration
      or another metric/system than history shows is UNSUPPORTED_TEMPORAL:.
   D. BEFORE deciding attribution is missing, search the ENTIRE DRAFT for the SAME
      system/metric/trend attributed to monitoring/an alert. Attribution in ANY paragraph
@@ -128,7 +132,8 @@ Criteria (include all six exactly once):
   are NOT claims of execution. Monitoring `dependencies` are services the observed system calls:
   `call_p95_seconds` is how long it waited for that service, the other fields are that service's own
   measured state. Naming a dependency as the LIKELY origin is supported when the waiting time makes up
-  most of the system's latency and the dependency itself is slow or alerting; calling it confirmed is not. Common causes must remain hypotheses without causal evidence.
+  most of the system's latency and the dependency itself is slow or alerting, or when the dependency is down while
+  the system shows errors or latency; calling it confirmed is not. Common causes must remain hypotheses without causal evidence.
 - coverage: Each requested system and question must be addressed OR its missing evidence
   acknowledged. Do not require a new measurement when the draft already requests it.
 - discrepancy: Only when the user's claimed fault conflicts with current normal observations,
@@ -306,6 +311,7 @@ def _numeric_issues(draft, obs):
         # 알림은 울린 시점의 값을 반올림해 적으므로 현재 관측값과 다를 수 있다. 그대로 인용하면 맞는 값이다.
         alerted = {(m[1].lower() == 'cpu', float(m[2])) for alert in data.get('alerts', []) for m in METRIC.finditer(alert)}
         past = {(h['metric'], h['five_minutes_ago']) for h in data.get('history', [])}
+        peaks = {(h['metric'], h.get('peak')) for h in data.get('history', [])}
         for match in METRIC.finditer(part):
             prefix = part[:match.start()]
             # 사용자의 과거 제보 수치를 현재 관측과 억지로 같게 만들지 않는다.
@@ -320,6 +326,8 @@ def _numeric_issues(draft, obs):
                 continue  # 규칙/가정의 임계값을 현재 관측값으로 오인하지 않는다.
             if (metric, float(match[2])) in past and (re.search(r'분\s*전', prefix) or re.match(r'\s*(?:에서|→)', suffix)):
                 continue  # 기록된 과거 값을 과거라고 밝힌 경우
+            if (metric, float(match[2])) in peaks and re.search(r'최고|최대', match[0]):
+                continue
             if (match[1].lower() == 'cpu', float(match[2])) in alerted and re.search(r'알림|경고|alert', prefix, re.I):
                 continue
             if float(match[2]) != data[metric]:
@@ -486,7 +494,15 @@ def healthy_answer(collected, targets):
     if not targets or any(obs.get(target, {}).get('status') != 'healthy' or obs[target].get('alerts')
                           for target in targets):
         return None
-    lines = [f"**결론:** {', '.join(targets)}는 현재 정상이며 울리고 있는 알림이 없습니다.", '', '1) **현재 수치**']
+    # 방금 회복된 이상을 말하지 않으면 사용자가 겪은 증상과 답변이 어긋난다.
+    spikes = [f"{target}의 {name}{'이' if name.endswith('연') else '가'} {h['last_exceeded_minutes_ago']}분 전까지 "
+              f"기준 {h['threshold']}{unit}를 넘었다가 내려왔습니다(최고 {h['peak']}{unit})."
+              for target in targets for h in obs[target].get('history', []) if recovered(h)
+              for name, unit in [METRIC_NAMES[h['metric']]]]
+    state = f"{', '.join(targets)}는 현재 정상이며 울리고 있는 알림이 없습니다."
+    if spikes:
+        state += f" 다만 최근 15분 사이 {' '.join(spikes)} 지금 필요한 조치는 없습니다."
+    lines = [f"**결론:** {state}", '', '1) **현재 수치**']
     for target in targets:
         d = obs[target]
         lines.append(f"- {target}: {usage_text(d)} (조회 {display_time(d.get('last_checked'))})")
@@ -494,8 +510,12 @@ def healthy_answer(collected, targets):
             lines.append(f"- 최근 기록: {history_text(d)}")
         lines += [f"- **주의:** 호출하는 {dependency_text(item)}" for item in d.get('dependencies', [])
                   if item['status'] != 'healthy']
-    lines += ['', '2) **증상을 겪었다면**',
-              '- 발생한 시각과 증상을 알려 주세요. 지금 정상이어도 그때는 문제가 있었을 수 있습니다.']
+    if spikes:
+        lines += ['', '2) **확인할 것**', '- 기준을 넘었던 시간대의 배포와 트래픽 변화를 확인하세요. 원인은 아직 모릅니다.',
+                  '- 다시 오르는지 몇 분 뒤 한 번 더 조회하세요.']
+    else:
+        lines += ['', '2) **증상을 겪었다면**',
+                  '- 발생한 시각과 증상을 알려 주세요. 지금 정상이어도 그때는 문제가 있었을 수 있습니다.']
     return '\n'.join(lines)
 
 
@@ -512,6 +532,8 @@ def limited_answer(collected, targets, *,
             if alerts:
                 lines.append('  모니터링 알림 원문(시계열 검증·원인 판단은 추가 확인 필요):')
                 lines.extend(f'  - {alert}' for alert in alerts)
+            lines.extend(f'  - **주의:** 호출하는 {dependency_text(item)}' for item in d.get('dependencies', [])
+                         if item['status'] != 'healthy')
         else:
             lines.append(f'- {target}: 관측 근거 없음')
     lines.extend(['2) 발생 시각·지속 시간과 해당 구간의 로그·지표를 확인해 주세요.',
