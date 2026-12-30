@@ -1,6 +1,6 @@
 # Incident Response Agent
 
-[![tests](https://github.com/InwooLeeme/ai_mini_project/actions/workflows/tests.yml/badge.svg)](https://github.com/InwooLeeme/ai_mini_project/actions/workflows/tests.yml)
+[![tests](https://github.com/InwooLeeme/incident-response-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/InwooLeeme/incident-response-agent/actions/workflows/tests.yml)
 
 "cache-service 메모리가 계속 오르고 있어요"라고 물으면 **모니터링 수치와 대응 문서(런북)를 찾아 근거가 있는 진단만 답하는** 장애 대응 에이전트입니다.
 
@@ -71,7 +71,7 @@ API 키 없이 정해진 답변으로 전체 흐름을 볼 수 있습니다. Pyt
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt    # 한글 Windows: 먼저 $env:PYTHONUTF8="1"
+pip install -r requirements.txt
 python server.py                   # 에이전트 :8100
 python web_demo_server.py          # 새 터미널에서 실행 → http://localhost:8600
 ```

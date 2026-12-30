@@ -47,7 +47,6 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
 ```powershell
 py -3.13 -m venv .venv
 .venv\Scripts\Activate.ps1
-$env:PYTHONUTF8="1"                  # 한글 주석이 있는 파일을 pip이 읽도록 설정
 pip install -r requirements.txt
 copy .env.example .env               # LLM_BACKEND와 API 키 입력
 python server.py                     # 에이전트 :8100
