@@ -22,7 +22,7 @@ from langgraph.graph import END, StateGraph
 from langsmith import traceable
 
 from .deps import SupervisorDeps
-from .validation import AnswerValidator, issue_records, limited_answer
+from .validation import AnswerValidator, healthy_answer, issue_records, limited_answer
 from .evidence import ResearchTask
 from .analysis_policy import comparison_requested
 from .targets import (KNOWN_SYSTEMS, classify_followup, confirmation_suggestions, confirmed_query, is_runbook_request,
@@ -380,7 +380,11 @@ async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
     writer = get_stream_writer()
     if "retrieval" in state and not state["retrieval"]["document_ids"]:
         # 미조회는 생성 모델이 빈 근거를 임의 조치로 채우지 못하도록 명시적으로 처리한다.
-        if state["retrieval"].get("reason") == "retrieval_failed":
+        failed = state["retrieval"].get("reason") == "retrieval_failed"
+        healthy = None if failed else healthy_answer(state.get("collected", []), state.get("resolved_targets", []))
+        if healthy:
+            draft = healthy
+        elif state["retrieval"].get("reason") == "retrieval_failed":
             draft = limited_answer(
                 state.get("collected", []), state.get("resolved_targets", []),
                 reason="런북 검색에 실패해 대응 절차를 확인하지 못했습니다. 원인과 조치를 확정하지 않습니다.")
@@ -390,7 +394,7 @@ async def write_node(state: AgentState, deps: SupervisorDeps) -> dict:
                      "3) 근거 확인 전에는 특정 원인이나 조치를 확정할 수 없습니다.")
         writer({"type": "AnswerToken", "attempt": attempt, "phase": "draft", "delta": draft})
         # 코드에 고정된 안내문은 검토할 주장이 없다. 모델이 잘못 반려하면 같은 문장을 다시 검토하게 된다.
-        return {"draft": draft, "last_prompt": None, "validation_status": "limited", "events": state["events"] + [
+        return {"draft": draft, "last_prompt": None, "validation_status": "passed" if healthy else "limited", "events": state["events"] + [
             {"type": "DraftWritten", "attempt": attempt, "length": len(draft)}]}
     feedback = state.get("validation_feedback")
     if feedback:
@@ -460,7 +464,7 @@ def _after_replan_check(state: AgentState) -> str:
 
 
 def _after_write(state: AgentState) -> str:
-    return "finalize" if state.get("validation_status") == "limited" else "validate"
+    return "finalize" if state.get("validation_status") in ("limited", "passed") else "validate"
 
 
 def _after_validate(state: AgentState) -> str:

@@ -5,12 +5,19 @@ Prometheus 조회가 실패해도 예제 파일로 대신하지 않는다. 실�
 import asyncio
 import json
 import os
+import math
+import operator
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 
 SAMPLE_FILE = Path(__file__).resolve().parents[1] / "data/monitoring.json"
+WINDOW_MINUTES = 15
+STEP_SECONDS = 15
+# 지표, 런북의 조치 기준, 비교 방법, 소수 자릿수
+HISTORY = {"cpu_percent": (90, operator.gt, 1), "memory_percent": (90, operator.ge, 1),
+           "latency_p95_seconds": (1.0, operator.gt, 2)}
 TIMEOUT_SECONDS = 4  # MCP 호출 제한 10초 안에 재시도 없이 실패를 알린다.
 
 
@@ -54,12 +61,44 @@ async def _get(client: httpx.AsyncClient, path: str, **params) -> dict:
     return body["data"]
 
 
+def summarize_history(metric: str, samples: list[tuple[float, float]], now: float) -> dict | None:
+    """최근 값들에서 5분 전 값과, 기준을 넘은 상태가 지금까지 끊기지 않고 이어진 시간을 구한다."""
+    samples = [(at, value) for at, value in samples if math.isfinite(value)]
+    if not samples or now - samples[-1][0] > 2 * STEP_SECONDS:
+        return None  # 최근 값이 없으면 과거 기록으로 현재를 설명하지 않는다.
+    threshold, exceeds, digits = HISTORY[metric]
+    since, previous = None, None
+    for at, value in reversed(samples):
+        # 수집이 끊긴 구간은 기준을 넘었는지 알 수 없으므로 지속 시간에 포함하지 않는다.
+        if not exceeds(value, threshold) or (previous is not None and previous - at > 2 * STEP_SECONDS):
+            break
+        since = previous = at
+    earlier = [value for at, value in samples if abs(now - 300 - at) <= STEP_SECONDS]
+    return {"metric": metric, "current": round(samples[-1][1], digits),
+            "five_minutes_ago": round(earlier[-1], digits) if earlier else None, "threshold": threshold,
+            "above_threshold_minutes": 0.0 if since is None else round((now - since) / 60, 1),
+            "since_window_start": since is not None and since == samples[0][0]
+            and now - since >= WINDOW_MINUTES * 60 - 2 * STEP_SECONDS}
+
+
+async def _history(client: httpx.AsyncClient, system: str, now: float) -> list[dict]:
+    data = await _get(client, "/api/v1/query_range", start=now - WINDOW_MINUTES * 60, end=now, step=STEP_SECONDS,
+                      query=f'{{__name__=~"service:({"|".join(HISTORY)})", service={json.dumps(system)}}}')
+    series = {row["metric"]["__name__"].removeprefix("service:"): row["values"] for row in data["result"]}
+    summaries = [summarize_history(metric, [(float(at), float(value)) for at, value in series.get(metric, [])], now)
+                 for metric in HISTORY]
+    return [summary for summary in summaries if summary]
+
+
 async def _prometheus_status(system: str) -> dict:
     url = os.environ.get("PROMETHEUS_URL") or "http://127.0.0.1:9090"
     selector = f'{{__name__=~"up|service:(cpu|memory)_percent", service={json.dumps(system)}}}'
     async with httpx.AsyncClient(base_url=url, timeout=TIMEOUT_SECONDS) as client:
         metrics, alerts = await asyncio.gather(
             _get(client, "/api/v1/query", query=selector), _get(client, "/api/v1/alerts"))
+        # Docker의 시계는 PC와 어긋날 수 있어, 구간의 끝을 Prometheus가 답한 시각에 맞춘다.
+        times = [float(row["value"][0]) for row in metrics["result"]]
+        history = await _history(client, system, times[0]) if times else []
     values = {row["metric"]["__name__"]: row["value"] for row in metrics["result"]}
     if "up" not in values:
         return _unknown(system)
@@ -75,7 +114,7 @@ async def _prometheus_status(system: str) -> dict:
         raise ValueError(f"아직 수집되지 않은 지표가 있습니다: {', '.join(sorted(missing))}")
     # 사용률은 짧은 구간의 평균이라 한도를 조금 넘게 계산될 수 있다.
     cpu, memory = (min(100.0, round(float(values[f"service:{name}_percent"][1]), 1)) for name in ("cpu", "memory"))
-    return _status(system, "degraded" if firing else "healthy", cpu, memory, checked, firing)
+    return _status(system, "degraded" if firing else "healthy", cpu, memory, checked, firing) | {"history": history}
 
 
 async def fetch_status(system: str) -> dict:

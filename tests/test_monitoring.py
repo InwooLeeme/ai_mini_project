@@ -6,8 +6,8 @@ import pytest
 
 from agent import monitoring
 from agent.mcp_client import _monitoring_status
-from agent.validation import limited_answer, rule_issues
-from agent.writer import build_writer_prompt
+from agent.validation import healthy_answer, limited_answer, numeric_conditions, rule_issues
+from agent.writer import build_writer_prompt, history_text
 
 NOW = 1798610000.5
 
@@ -15,13 +15,19 @@ NOW = 1798610000.5
 @pytest.fixture
 def prometheus(monkeypatch):
     """지표 값과 알림을 정해 둔 Prometheus. 받은 요청을 돌려준다."""
-    def start(values, alerts=(), respond=None):
+    def start(values, alerts=(), respond=None, history=None):
         requests = []
 
         def handle(request):
             requests.append(request)
             if respond:
                 return respond(request)
+            if request.url.path.endswith("query_range"):
+                end = float(request.url.params["end"])
+                return httpx.Response(200, json={"status": "success", "data": {"result": [
+                    {"metric": {"__name__": f"service:{name}"},
+                     "values": [[end - ago, str(value)] for ago, value in points]}
+                    for name, points in (history or {}).items()]}})
             data = {"alerts": list(alerts)} if request.url.path.endswith("alerts") else {"result": [
                 {"metric": {"__name__": name}, "value": [NOW, value]} for name, value in values.items()]}
             return httpx.Response(200, json={"status": "success", "data": data})
@@ -121,3 +127,85 @@ def test_quoting_an_alert_is_not_a_wrong_measurement(claim, accepted):
         "last_checked": "2026-12-30T15:00:00", "alerts": ["memory 95% (threshold 80%)"]}}]
     issues = rule_issues(f"1) cache-service의 {claim}. 추세는 미확인이며 확인이 필요합니다.", collected, ["cache-service"])
     assert ([issue.code for issue in issues] == []) is accepted
+
+
+def points(minutes, value, start=0.0):
+    """현재(0초 전)부터 거슬러 올라가며 15초 간격으로 값을 만든다. 오래된 것부터 돌려준다."""
+    return [(ago, value(ago)) for ago in range(int(minutes * 60), int(start) - 1, -15)]
+
+
+def summary(samples, metric="cpu_percent"):
+    return monitoring.summarize_history(metric, [(NOW - ago, value) for ago, value in samples], NOW)
+
+
+@pytest.mark.parametrize("samples,minutes,past,whole", [
+    (points(15, lambda ago: 98 if ago <= 240 else 3), 4.0, 3, False),
+    (points(15, lambda ago: 98), 15.0, 98, True),
+    (points(15, lambda ago: 90), 0.0, 90, False),                           # CPU는 90% 초과만 기준을 넘은 것
+    (points(15, lambda ago: 50 if ago == 60 else 98), 0.8, 98, False),      # 잠깐이라도 내려가면 이어진 것이 아님
+    (points(2, lambda ago: 98), 2.0, None, False),                          # 막 켠 서비스
+    ([p for p in points(15, lambda ago: 98) if not 120 < p[0] < 300], 2.0, 98, False)])  # 수집이 끊김
+def test_duration_counts_only_the_unbroken_recent_run(samples, minutes, past, whole):
+    result = summary(samples)
+    assert (result["above_threshold_minutes"], result["five_minutes_ago"], result["since_window_start"]) == (minutes, past, whole)
+
+
+def test_memory_threshold_includes_exactly_ninety():
+    assert summary(points(15, lambda ago: 90), "memory_percent")["above_threshold_minutes"] == 15.0
+
+
+def test_old_or_missing_values_do_not_describe_the_present():
+    assert summary(points(15, lambda ago: 98, start=60)) is None
+    assert summary([]) is None and summary([(0, float("nan"))]) is None
+
+
+HISTORY = {"cpu_percent": points(15, lambda ago: 97.8 if ago <= 360 else 3.1),
+           "memory_percent": points(15, lambda ago: 24.6),
+           "latency_p95_seconds": points(15, lambda ago: float("nan"))}
+
+
+def test_history_reaches_the_writer_and_the_reviewer(prometheus):
+    prometheus(metrics(cpu="97.8"), [alert("CPU 98% (threshold 80%)")], history=HISTORY)
+    status = fetch()
+    assert [item["metric"] for item in status["history"]] == ["cpu_percent", "memory_percent"]
+    text = history_text(status)
+    assert "CPU 5분 전 97.8% → 현재 97.8%, 기준 90% 초과가 6.0분 이어짐" in text and "메모리 5분 전 24.6%" in text
+    collected = [{"source": "monitoring", "data": status},
+                 {"source": "runbook", "data": "3. CPU가 90%를 넘고 지속되면 해당 인스턴스를 한 대 더 띄운다."}]
+    assert text in build_writer_prompt("q", collected, None)[1]
+    assert numeric_conditions(collected)[0]["observed_minutes"] == 6.0
+
+
+def test_sample_data_has_no_history():
+    assert "history" not in _monitoring_status({**asyncio.run(monitoring.fetch_status("web-01")), "history": []}, "web-01")
+
+
+def observed(cpu, minutes, past, status="degraded", alerts=("CPU 98% (threshold 80%)",)):
+    return [{"source": "monitoring", "data": {
+        "system_name": "cache-service", "status": status, "cpu_percent": cpu, "memory_percent": 24.6,
+        "last_checked": "2026-12-30T15:00:00", "alerts": list(alerts), "history": [
+            {"metric": "cpu_percent", "current": cpu, "five_minutes_ago": past, "threshold": 90,
+             "above_threshold_minutes": minutes, "since_window_start": False}]}}]
+
+
+@pytest.mark.parametrize("claim,minutes,accepted", [
+    ("CPU가 90%를 넘은 상태로 지속되고 있습니다", 6.0, True),
+    ("CPU가 90%를 넘은 상태로 지속되고 있습니다", 0.0, False),
+    ("CPU 3.1%에서 97.8%로 올랐습니다", 6.0, True),
+    ("5분 전 CPU 3.1%였습니다", 6.0, True),
+    ("현재 CPU 3.1%입니다", 6.0, False),
+    ("CPU 7%에서 97.8%로 올랐습니다", 6.0, False)])
+def test_rules_use_recorded_history(claim, minutes, accepted):
+    issues = rule_issues(f"1) cache-service의 {claim}. 배포 여부를 확인하세요. 원인은 아직 모릅니다.",
+                         observed(97.8, minutes, 3.1), ["cache-service"])
+    assert ([issue.code for issue in issues] == []) is accepted
+
+
+def test_healthy_answer_only_when_every_target_is_quiet():
+    healthy = observed(3.0, 0.0, 3.1, status="healthy", alerts=())
+    answer = healthy_answer(healthy, ["cache-service"])
+    assert "현재 정상" in answer and "CPU 3.0%" in answer and "최근 기록" in answer
+    assert rule_issues(answer, healthy, ["cache-service"]) == []
+    assert healthy_answer(observed(97.8, 6.0, 3.1), ["cache-service"]) is None
+    assert healthy_answer(observed(3.0, 0, 3, "healthy", ("새 알림",)), ["cache-service"]) is None
+    assert healthy_answer(healthy, ["cache-service", "payments-service"]) is None and healthy_answer(healthy, []) is None

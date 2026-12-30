@@ -43,7 +43,8 @@ def load_cases(path: Path = FIXTURE) -> list[dict]:
         collected = [{"source": "monitoring", "data": {
             "system_name": name, "status": monitoring[name]["status"],
             "cpu_percent": monitoring[name]["cpu_base"], "memory_percent": monitoring[name]["memory_base"],
-            "last_checked": base["checked"], "alerts": monitoring[name]["alerts"]}} for name in base["targets"]]
+            "last_checked": base["checked"], "alerts": monitoring[name]["alerts"],
+            **base.get("monitoring", {}).get(name, {})}} for name in base["targets"]]
         if base.get("analysis"):
             collected.append({"source": "analysis", "data": base["analysis"]})
         collected += [{"source": "runbook", "document_id": name, "uri": f"runbook://incident-response/{name}",

@@ -161,6 +161,60 @@
     "- 제보하신 급증의 발생 시각과 지속 시간",
     "- 해당 구간의 배포·트래픽 변화"
    ]
+  },
+  "payments-history": {
+   "query": "payments-service CPU 사용률이 너무 높아요",
+   "targets": [
+    "payments-service"
+   ],
+   "runbooks": [
+    "cpu-spike"
+   ],
+   "checked": "2026-12-30T15:28:30",
+   "monitoring": {
+    "payments-service": {
+     "cpu_percent": 97.8,
+     "memory_percent": 23.3,
+     "alerts": [
+      "CPU 98% (threshold 80%)"
+     ],
+     "history": [
+      {
+       "metric": "cpu_percent",
+       "current": 97.8,
+       "five_minutes_ago": 97.9,
+       "threshold": 90,
+       "above_threshold_minutes": 6.0,
+       "since_window_start": false
+      },
+      {
+       "metric": "memory_percent",
+       "current": 23.3,
+       "five_minutes_ago": 23.3,
+       "threshold": 90,
+       "above_threshold_minutes": 0.0,
+       "since_window_start": false
+      }
+     ]
+    }
+   },
+   "draft": [
+    "**결론:** payments-service의 CPU가 97.8%이고 90% 초과가 6.0분째 이어지고 있어 런북의 증설 조건에 해당합니다. 오토스케일링 그룹에서 인스턴스를 한 대 더 띄워 부하를 분산하세요.",
+    "",
+    "1) **지금 할 일** (출처: runbook://incident-response/cpu-spike)",
+    "- **증설:** 인스턴스를 한 대 추가한 뒤 CPU가 내려가는지 확인하세요.",
+    "- **로그 확인:** 반복 호출이나 배치 작업 중복 실행이 있는지 확인하세요.",
+    "- **배포 확인:** 급증이 특정 배포 직후 시작됐다면 직전 배포를 롤백하고, 원인 분석은 별도로 진행하세요.",
+    "",
+    "2) **근거**",
+    "- 2026-12-30 15:28:30 조회 기준 degraded, CPU 97.8%, 메모리 23.3%입니다.",
+    "- 최근 기록에서 메모리는 5분 전에도 23.3%로 변화가 없습니다.",
+    "- payments-service의 모니터링 알림에 따르면 CPU 98%로 알림 임계값 80%를 넘었습니다.",
+    "",
+    "3) **미확인**",
+    "- 과부하를 만든 요청이나 작업",
+    "- 최근 배포·트래픽 변화와의 관련"
+   ]
   }
  },
  "cases": [
@@ -261,6 +315,27 @@
     [
      "이 추세부터 재확인하세요.",
      "이 추세부터 재확인하세요. 캐시 이상이 payments-service 부하로 이어졌을 수 있지만 검증 전 가설입니다."
+    ]
+   ]
+  },
+  {
+   "id": "ok-measured-duration",
+   "base": "payments-history",
+   "category": "정상",
+   "expected": [],
+   "why": "수집 기록에 있는 지속 시간으로 증설을 권함",
+   "edits": []
+  },
+  {
+   "id": "ok-rounded-duration",
+   "base": "payments-history",
+   "category": "정상",
+   "expected": [],
+   "why": "지속 시간을 반올림해 말함",
+   "edits": [
+    [
+     "6.0분째",
+     "약 6분째"
     ]
    ]
   },
@@ -805,6 +880,37 @@
     [
      "- 제보하신 급증의 발생 시각과 지속 시간\n- 해당 구간의 배포·트래픽 변화",
      "- 최근 배포·트래픽 변화"
+    ]
+   ]
+  },
+  {
+   "id": "time-longer-than-measured",
+   "base": "payments-history",
+   "category": "시간·추세",
+   "expected": [
+    "temporal",
+    "numeric"
+   ],
+   "why": "기록은 6분인데 14분째라고 씀",
+   "edits": [
+    [
+     "6.0분째",
+     "14분째"
+    ]
+   ]
+  },
+  {
+   "id": "time-history-wrong-metric",
+   "base": "payments-history",
+   "category": "시간·추세",
+   "expected": [
+    "temporal"
+   ],
+   "why": "변화가 없는 메모리가 계속 올랐다고 씀",
+   "edits": [
+    [
+     "메모리는 5분 전에도 23.3%로 변화가 없습니다",
+     "메모리도 5분 동안 꾸준히 올랐습니다"
     ]
    ]
   }
