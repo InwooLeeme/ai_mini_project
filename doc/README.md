@@ -24,6 +24,7 @@ flowchart LR
 
     API --> Graph["agent/graph.py<br/>LangGraph"]
     Graph --> MCP["mcp_server.py<br/>모니터링 · 런북"]
+    MCP -.-> Prom["Prometheus (선택)<br/>실시간 수치 · 기록 · 호출 관계"]
     Graph --> RAG["agent/rag.py<br/>런북 RAG"]
     Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai · claude"]
     Graph --> DB[("session.db")]
