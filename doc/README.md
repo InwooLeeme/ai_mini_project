@@ -1,9 +1,7 @@
 # 아키텍처 가이드
 
 운영 장애 질문을 받아 모니터링 수치와 런북을 근거로 진단 답변을 만드는 에이전트의 **내부 구조와 처리 흐름**을 설명합니다.
-설치·실행·환경 변수는 [프로젝트 README](../README.md)를 먼저 보세요.
-
-> 백엔드는 원본 `all_total`과 같고, 채팅 화면(`web_chat.html`)만 Vue 3(CDN, 빌드 단계 없음)로 다시 작성했습니다.
+설치·실행·환경 변수는 [설치·설정·API](setup.md)를 먼저 보세요.
 
 **목차**
 
@@ -27,7 +25,7 @@ flowchart LR
     API --> Graph["agent/graph.py<br/>LangGraph v2"]
     Graph --> MCP["MCP 서버<br/>ops · docs"]
     Graph --> RAG["agent/rag.py<br/>런북 RAG"]
-    Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai"]
+    Graph --> LLM["LLM 백엔드<br/>fake · ollama · openai · claude"]
     Graph --> DB[("session.db")]
     Graph -.-> LS["LangSmith"]
 ```
@@ -232,14 +230,16 @@ sequenceDiagram
 | 단계별 로직 | `targets.py` | 대상 시스템 판별, 확인 응답 분류 |
 | | `evidence.py` | 조사 자료 수집 Interface와 MCP 구현 |
 | | `rag.py` | 런북 임베딩 검색과 시스템별 근거 선택 |
+| | `lexical.py` | 임베딩 없는 런북 키워드 검색(BM25) |
 | | `analysis_policy.py` | 명시적 비교 요청 판별 |
 | | `writer.py` | 답변 초안 프롬프트 · 근거 · 피드백 구성 |
 | | `validation.py` | 초안과 관측 · 런북 대조 |
-| 모델 백엔드 | `fake_llm.py` · `ollama_llm.py` · `openai_llm.py` | `LLM_BACKEND`별 구현 |
+| 모델 백엔드 | `fake_llm.py` · `ollama_llm.py` · `openai_llm.py` · `claude_llm.py` | `LLM_BACKEND`별 구현 |
 | 인프라 | `mcp_client.py` | 다중 MCP 세션과 서버 탐색 |
 | | `mcp_errors.py` | 재시도 대상이 아닌 MCP 오류 |
 | | `retry.py` | 일시적 오류용 backoff 재시도 |
 | | `session_store.py` | SQLite 세션 저장소 |
+| | `run_metrics.py` | 요청별 모델 호출 시간·토큰·비용 기록 |
 
 ---
 
@@ -247,6 +247,8 @@ sequenceDiagram
 
 | 주제 | 문서 |
 |---|---|
+| 문제 해결 기록 | [case-studies.md](case-studies.md) |
+| 설치 · 설정 · API | [setup.md](setup.md) |
 | 대상 시스템 확인 규칙 | [target-system-confirmation.md](target-system-confirmation.md) |
 | 조사 자료 수집 구조 | [evidence-collection.md](evidence-collection.md) |
 | 런북 RAG 검색 · 선택 | [runbook-rag.md](runbook-rag.md) |
@@ -255,7 +257,6 @@ sequenceDiagram
 | 화면 캡처 포함 사용 가이드 | [manual_ollma.md](manual_ollma.md) (로컬) · [manual_openai.md](manual_openai.md) (OpenAI) |
 | 수동 회귀 테스트 질문 목록 | [regression_test_queries.md](regression_test_queries.md) |
 | 회귀 평가 · LangSmith 비교 | [evaluation/README.md](../evaluation/README.md) |
-| Before 재측정 절차 | [eval/REPOSITORY_USAGE.md](../eval/REPOSITORY_USAGE.md) |
 | 성능 비교용 baseline | [baseline/README.md](../baseline/README.md) |
 
 > 사용 가이드의 강제 재시도 · 병렬 지연 시연은 baseline 이전 원본 동작을 설명하는 자료입니다.
