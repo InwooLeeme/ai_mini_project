@@ -141,3 +141,15 @@ def test_status_handles_values_not_collected_yet(monkeypatch, capsys):
     assert "cache-service: CPU 42%, 메모리 42%, p95 지연 수집 중" in output
     assert "알림: firing" in output and "pending" not in output
     assert "slow-cache(30초 뒤 꺼짐)" in output
+
+
+def test_waiting_time_for_the_cache_is_measured(service, monkeypatch):
+    module = service("payments-service")
+
+    class Cache:
+        async def get(self, url, params):
+            raise module.httpx.ConnectError("응답 없음")
+    module.app.state.client = Cache()
+    assert TestClient(module.app).post("/pay", params={"order": 1}).status_code == 502
+    metrics = TestClient(module.app).get("/metrics").text
+    assert 'dependency_request_duration_seconds_count{depends_on="cache-service",service="payments-service"} 1.0' in metrics

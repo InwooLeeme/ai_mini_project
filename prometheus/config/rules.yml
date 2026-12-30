@@ -9,6 +9,9 @@ groups:
         expr: 100 * process_resident_memory_bytes / on(service) service_memory_limit_bytes
       - record: service:latency_p95_seconds
         expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[30s])))
+      # 이 서비스가 다른 서비스를 호출하고 기다린 시간. 누가 누구를 호출하는지도 이 지표로 안다.
+      - record: service_dependency:latency_p95_seconds
+        expr: histogram_quantile(0.95, sum by (service, depends_on, le) (rate(dependency_request_duration_seconds_bucket[30s])))
 
   - name: service-alerts
     rules:

@@ -6,10 +6,10 @@ import re
 import time
 
 from .llm_roles import ReviewModel
-from .writer import display_time, history_text, usage_text
+from .writer import dependency_text, display_time, history_text, usage_text
 
 # rule_issues의 판정이 달라지면 올린다. 통과율이 달라지므로 기록을 이전 버전과 나눠야 한다.
-RULES_VERSION = 4
+RULES_VERSION = 5
 CRITERIA = ('numeric', 'conditions', 'temporal', 'grounding', 'coverage', 'discrepancy')
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['checks'],
@@ -125,7 +125,10 @@ Criteria (include all six exactly once):
   claims of having queried logs/deployments/timeseries or executed remediation. Monitoring
   `history` is recorded timeseries, so describing it is supported. Reports
   of monitored alerts are NOT claims that logs were directly queried. Action suggestions
-  are NOT claims of execution. Common causes must remain hypotheses without causal evidence.
+  are NOT claims of execution. Monitoring `dependencies` are services the observed system calls:
+  `call_p95_seconds` is how long it waited for that service, the other fields are that service's own
+  measured state. Naming a dependency as the LIKELY origin is supported when the waiting time makes up
+  most of the system's latency and the dependency itself is slow or alerting; calling it confirmed is not. Common causes must remain hypotheses without causal evidence.
 - coverage: Each requested system and question must be addressed OR its missing evidence
   acknowledged. Do not require a new measurement when the draft already requests it.
 - discrepancy: Only when the user's claimed fault conflicts with current normal observations,
@@ -195,7 +198,10 @@ class ValidationResult:
 
 
 def observations(collected):
-    return {c['data']['system_name']: c['data'] for c in collected if c['source'] == 'monitoring'}
+    """시스템별 관측. 호출하는 서비스도 포함해야 그 수치를 대상 시스템의 값으로 잘못 비교하지 않는다."""
+    direct = {c['data']['system_name']: c['data'] for c in collected if c['source'] == 'monitoring'}
+    called = {item['system_name']: item for data in direct.values() for item in data.get('dependencies', [])}
+    return called | direct
 
 
 # 이 규칙은 명시적인 한국어/영어 수치 표기만 검사한다. 나머지는 의미 검토가 담당한다.
@@ -486,6 +492,8 @@ def healthy_answer(collected, targets):
         lines.append(f"- {target}: {usage_text(d)} (조회 {display_time(d.get('last_checked'))})")
         if d.get('history'):
             lines.append(f"- 최근 기록: {history_text(d)}")
+        lines += [f"- **주의:** 호출하는 {dependency_text(item)}" for item in d.get('dependencies', [])
+                  if item['status'] != 'healthy']
     lines += ['', '2) **증상을 겪었다면**',
               '- 발생한 시각과 증상을 알려 주세요. 지금 정상이어도 그때는 문제가 있었을 수 있습니다.']
     return '\n'.join(lines)

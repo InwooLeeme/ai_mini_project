@@ -31,6 +31,15 @@ def history_text(data: dict) -> str:
     return "; ".join(parts)
 
 
+def dependency_text(item: dict) -> str:
+    """호출하는 서비스 하나의 상태를 문장으로 바꾼다."""
+    def seconds(value):
+        return "기록 없음" if value is None else f"{value}초"
+    return (f"{item['system_name']}(상태={item['status']}): 이 서비스를 호출하고 기다린 시간 p95 "
+            f"{seconds(item.get('call_p95_seconds'))}, 자체 처리 시간 p95 {seconds(item.get('latency_p95_seconds'))}, "
+            f"{usage_text(item)}, 알림 {len(item['alerts'])}건 {item['alerts']}")
+
+
 def build_writer_prompt(query: str, collected: list[dict], feedback: str | None) -> tuple[str, str]:
     """근거의 순서와 표현을 보존하고 입력을 변경하지 않는 순수 함수다."""
     system = ("당신은 장애 대응 중인 운영자에게 답하는 ICT 운영 보고 작성자다. 수집된 사실만 사용해 "
@@ -52,7 +61,8 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
             facts.append(f"- 모니터링 {d['system_name']}: 상태={d['status']}, "
                          f"{usage_text(d)}, "
                          f"조회 시각={display_time(d.get('last_checked'))}, 알림 {len(d['alerts'])}건 {d['alerts']}"
-                         + (f"\n  최근 기록: {history_text(d)}" if d.get("history") else ""))
+                         + (f"\n  최근 기록: {history_text(d)}" if d.get("history") else "")
+                         + "".join(f"\n  호출하는 서비스 {dependency_text(item)}" for item in d.get("dependencies", [])))
         elif c["source"] == "runbook":
             facts.append(f"- runbook 참고 절차 (실행 결과 아님), 출처: {c.get('uri', '(기존 문서)')}\n{c['data'].strip()}")
         elif c["source"] == "analysis":
@@ -69,6 +79,9 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
                "현재 관측·알림·가설·미확인을 구분하고, 단일 수치로 지속을 단정하지 마라. "
                "지속 조건이 있는 조치에는 현재 지속 여부의 확인/미확인을 먼저 명시하라. "
                "관측에 '최근 기록'이 있으면 그 지속 시간과 변화로 지속 여부와 추세를 판단하고, 확인한 것을 미확인이라고 쓰지 마라. "
+               "관측에 '호출하는 서비스'가 있으면 그 서비스를 기다린 시간과 상태를 대상 시스템의 이상과 비교하라. "
+               "대상의 지연 대부분이 그 서비스를 기다린 시간이고 그 서비스 자체도 느리면, 결론에서 그 서비스를 유력한 원인으로 지목하고 "
+               "먼저 확인하게 하라. 직접 확인하기 전에는 확정이라고 쓰지 마라. 관련이 없으면 언급하지 마라. "
                "지속 시간이 1분 미만이면 지속으로 보지 말고 재조회를 안내하라. "
                "제보와 현재 관측이 다르면 발생 시각과 해당 구간 확인을 안내하라. "
                "각 문서의 조건과 임계값을 보존하고, 여러 문서의 서로 다른 절차를 임의로 섞지 마라."
