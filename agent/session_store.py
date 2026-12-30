@@ -38,6 +38,11 @@ class SqliteSessionStore:
             "CREATE TABLE IF NOT EXISTS last_diagnoses ("
             " thread_id TEXT PRIMARY KEY, targets TEXT NOT NULL, query TEXT NOT NULL)"
         )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS runs ("
+            " created TEXT NOT NULL, thread_id TEXT NOT NULL, query TEXT NOT NULL,"
+            " status TEXT NOT NULL, prompt_version TEXT NOT NULL, metrics TEXT NOT NULL)"
+        )
         # 이전 버전의 질문을 보존하면서 식별자 열을 추가한다. 초기화끼리 경합하지 않게 잠근다.
         try:
             self.conn.execute("BEGIN IMMEDIATE")
@@ -83,6 +88,14 @@ class SqliteSessionStore:
             " VALUES (?,?,?,?,?)",
             (thread_id, role, content, datetime.now().isoformat(), validation_status),
         )
+        self.conn.commit()
+
+    def record_run(self, thread_id: str, query: str, status: str, version: str, metrics: dict) -> None:
+        """요청별 비용·시간·반려 사유. evaluation/run_report.py가 읽는다."""
+        self.conn.execute(
+            "INSERT INTO runs VALUES (?,?,?,?,?,?)",
+            (datetime.now().isoformat(), thread_id, query, status, version,
+             json.dumps(metrics, ensure_ascii=False)))
         self.conn.commit()
 
     def threads(self, prefix: str) -> list[dict]:

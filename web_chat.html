@@ -216,6 +216,7 @@
     margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border);
   }
   .answer-meta .validation-label { margin: 0; }
+  .run-usage { font-size: 12px; color: var(--muted); }
   .answer-meta .copy { margin-left: auto; }
   .copy {
     display: inline-flex; align-items: center; gap: 4px;
@@ -292,6 +293,7 @@
           </div>
           <div v-if="!item.streaming" class="answer-meta">
             <span v-if="item.validationLabel" class="validation-label" :class="item.validationStatus" role="status">{{ item.validationLabel }}</span>
+            <span v-if="item.usage" class="run-usage" title="Claude API 단가로 계산한 금액입니다">{{ item.usage }}</span>
             <button type="button" class="copy" aria-label="답변 복사" title="복사" @click="copyText(item)">
               <span v-if="item.copied" role="status">{{ item.copied }}</span>
               <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -424,6 +426,10 @@ const NEXT_ACTIVITY = {
   DraftWritten: () => '답변을 근거와 대조하는 중',
   Validation: e => e.status === 'passed' || e.status === 'limited' ? '마무리하는 중' : '답변 보완 중',
 };
+
+// 비용을 모르는 호출이 있으면 0원처럼 보이지 않게 금액을 뺀다.
+const usageText = u => [`${(u.elapsed_ms / 1000).toFixed(1)}초`, u.usd == null ? null : `$${u.usd.toFixed(4)}`,
+                        `모델 ${u.model_calls}회`].filter(Boolean).join(' · ');
 
 // 오늘 대화는 시각, 그 전 대화는 날짜로 보여준다.
 function threadTime(iso) {
@@ -658,6 +664,7 @@ createApp({
           streamItem.validationLabel = FINAL_LABELS[e.validation_status] || '';
           streamItem.validationStatus = e.validation_status;
           streamItem.choices = choices;
+          if (e.usage) streamItem.usage = usageText(e.usage);
           streamItem = null;
           streamAttempt = null;
           scrollToBottom();

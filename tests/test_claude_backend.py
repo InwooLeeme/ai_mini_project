@@ -178,7 +178,9 @@ def test_diagnosis_streams_and_passes_validation_end_to_end(monkeypatch, respond
         items = decode_sse(client.get("/chat/stream", params={"message": "web-01 장애 진단"}))
         assert client.get("/health").json()["quality_llm"] == "claude:claude-sonnet-5-6"
     assert [e["delta"] for e in items if e["type"] == "AnswerToken"] == [draft[:10], draft[10:]]
+    usage = items[-1].pop("usage")
     assert items[-1] == {"type": "FinalAnswer", "reply": draft, "validation_status": "passed"}
+    assert usage["model_calls"] == 3 and usage["elapsed_ms"] > 0 and usage["usd"] > 0
     assert len(requests) == 3
 
 
