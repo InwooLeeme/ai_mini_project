@@ -3,7 +3,8 @@ groups:
   - name: service-metrics
     rules:
       - record: service:cpu_percent
-        expr: 100 * rate(process_cpu_seconds_total[30s]) / on(service) service_cpu_limit_cores
+        # 짧은 구간의 평균은 한도를 조금 넘게 계산될 수 있다. 여기서 100으로 막아야 수치, 기록, 알림이 서로 같다.
+        expr: clamp_max(100 * rate(process_cpu_seconds_total[30s]) / on(service) service_cpu_limit_cores, 100)
       - record: service:memory_percent
         expr: 100 * process_resident_memory_bytes / on(service) service_memory_limit_bytes
       - record: service:latency_p95_seconds

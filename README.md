@@ -86,11 +86,12 @@ python web_demo_server.py          # 새 터미널에서 실행 → http://local
 |---|---|
 | `sh sh/test.sh` | 외부 호출 없는 테스트 700여 개. CI에서 Python 3.11~3.14로 실행 |
 | `python -m evaluation.run_report` | 요청별 비용·시간·반려 사유 요약 |
+| `python -m evaluation.fault_diagnosis` | 실제로 장애를 일으키고 원인과 조치를 맞혔는지 채점. `--run`을 붙이면 실행(비용 발생) |
 | `python -m evaluation.verifier_check` | 오류를 심은 답변으로 검증 시험. `--run`을 붙이면 모델 호출(비용 발생) |
 
 ## 한계와 다음 단계
 
-- **실제 운영 환경이 아닙니다.** 기본값은 고정된 예제 데이터이고, [Prometheus에 연결](prometheus/README.md)하면 직접 만든 서비스에 일으킨 장애를 실시간 값과 최근 15분의 기록으로 진단합니다. 다음 단계는 일으킨 장애의 원인을 맞혔는지 채점하는 것입니다.
+- **실제 운영 환경이 아닙니다.** 기본값은 고정된 예제 데이터이고, [Prometheus에 연결](prometheus/README.md)하면 직접 만든 서비스에 일으킨 장애를 실시간 값과 최근 15분의 기록으로 진단합니다. 일으킨 장애의 원인을 맞혔는지 채점하는 도구를 만들었고, 결과는 측정한 뒤 추가합니다.
 - 조치를 안내할 뿐 직접 실행하지 않습니다.
 - 인증이 없어 로컬 실행을 전제로 합니다.
 
