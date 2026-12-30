@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from agent.mcp_errors import MCPCallError
 from agent.request_guard import reject_cross_site
+from agent.run_metrics import RunMetrics, start_run, prompt_version
 from agent.runtime import AgentRuntime, create_runtime
 from agent.supervisor_v1 import run_v1
 from agent.targets import KNOWN_SYSTEMS, confirmation_suggestions
@@ -131,15 +132,30 @@ def _record_failure(app: FastAPI, message: str, thread_id: str, error: Exception
     return status, reply
 
 
+def _record_run(app: FastAPI, message: str, thread_id: str, status: str, metrics: RunMetrics) -> dict:
+    """요청 하나의 기록을 저장하고, 화면에 보여줄 요약을 돌려준다. 모델 기록이 없으면 요약은 비어 있다."""
+    record = metrics.record()
+    app.state.deps.session_store.record_run(thread_id, message, status, prompt_version(), record)
+    if not record["calls"]:
+        return {}
+    return {"usage": {"elapsed_ms": record["elapsed_ms"], "usd": record["usd"],
+                      "model_calls": len(record["calls"])}}
+
+
 @router.post("/chat", dependencies=[Depends(reject_cross_site)])
 async def chat(req: ChatRequest, request: Request):
+    metrics = start_run()
     try:
         result, run_id = await _handle_chat(request.app, req.message, req.thread_id)
     except Exception as error:
+        _record_run(request.app, req.message, req.thread_id, "failed", metrics)
         status, reply = _record_failure(request.app, req.message, req.thread_id, error)
         raise HTTPException(status, reply) from error
+    metrics.observe(result.get("events", []))
+    usage = _record_run(request.app, req.message, req.thread_id,
+                        result.get("validation_status") or "answered", metrics)
     return {"reply": result["final"], "events": result.get("events", []),
-            "metadata": _metadata(request.app, result, run_id)}
+            "metadata": _metadata(request.app, result, run_id) | usage}
 
 
 @router.get("/history")
@@ -196,6 +212,7 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
     app = request.app
     deps = app.state.deps
     saved = False
+    metrics = None
 
     def save(reply: str, status: str | None = None) -> None:
         nonlocal saved
@@ -230,6 +247,7 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
                         if not delta:
                             continue
                         for ev in (delta.get("events") or [])[seen:]:
+                            metrics.observe([ev])
                             ev = {**ev, "node": node_name}
                             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                         if delta.get("events"):
@@ -241,10 +259,13 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
             answer = {'type': 'FinalAnswer', 'reply': final}
             if validation_status is not None:
                 answer['validation_status'] = validation_status
+            answer |= _record_run(app, message, thread_id, validation_status or "answered", metrics)
             save(final, validation_status)  # 답변을 받자마자 화면을 닫아도 이력에 남도록 먼저 저장한다.
             yield f"data: {json.dumps(answer, ensure_ascii=False)}\n\n"
 
     async def guarded():
+        nonlocal metrics
+        metrics = start_run()
         try:
             async with aclosing(gen()) as frames:
                 async for frame in frames:
@@ -253,8 +274,10 @@ async def chat_stream(request: Request, message: str, thread_id: str = "default"
             # 사용자가 중단하거나 화면을 닫았다. 다시 열었을 때 질문이 사라져 보이지 않게 남긴다.
             if not saved and deps.version == "v2":
                 save("답변 생성을 중단했습니다.")
+                _record_run(app, message, thread_id, "cancelled", metrics)
             raise
         except Exception as error:
+            _record_run(app, message, thread_id, "failed", metrics)
             _, reply = _record_failure(app, message, thread_id, error)
             yield f"data: {json.dumps({'type': 'Error', 'message': reply}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"

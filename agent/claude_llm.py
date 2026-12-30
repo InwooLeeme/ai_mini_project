@@ -24,6 +24,7 @@ from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
 from .llm_http import post_with_retry, shared_client, sse_data
 from .llm_roles import (ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt, parse_route,
                         rendered_prompt, token_usage)
+from .run_metrics import track_call
 from .writer import build_writer_prompt
 
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
@@ -98,32 +99,38 @@ class ClaudeLLM:
             raise ValueError(f"Claude가 응답을 완료하지 못했습니다 (stop_reason={stop_reason})")
         return text, token_usage(self.name, tokens, self.usd_per_1k)
 
-    async def _chat(self, system: str, user: str, *, effort: str = "low",
+    async def _chat(self, system: str, user: str, *, stage: str, effort: str = "low",
                     schema: dict | None = None) -> tuple[str, dict]:
-        response = await self._post(system, user, effort=effort, schema=schema)
-        response.raise_for_status()
-        data = response.json()
-        # 사고 블록이 앞에 올 수 있어 위치가 아니라 종류로 고른다.
-        text = "".join(block["text"] for block in data["content"] if block["type"] == "text")
-        return self._finish(text, data.get("model"), data.get("usage") or {}, data.get("stop_reason"))
+        with track_call(stage, self.model) as call:
+            response = await self._post(system, user, effort=effort, schema=schema)
+            response.raise_for_status()
+            data = response.json()
+            call.completed(data.get("usage") or {})
+            # 사고 블록이 앞에 올 수 있어 위치가 아니라 종류로 고른다.
+            text = "".join(block["text"] for block in data["content"] if block["type"] == "text")
+            return self._finish(text, data.get("model"), call.usage, data.get("stop_reason"))
 
-    async def _chat_stream(self, system: str, user: str, on_token=None, *,
+    async def _chat_stream(self, system: str, user: str, on_token=None, *, stage: str,
                            effort: str = "low") -> tuple[str, dict]:
         """사용자에게 보이는 답변을 생성되는 대로 on_token에 넘긴다. 받을 곳이 없으면 한 번에 받는다."""
         if on_token is None:
-            content, usage = await self._chat(system, user, effort=effort)
+            content, usage = await self._chat(system, user, stage=stage, effort=effort)
         else:
-            response = await self._post(system, user, effort=effort, stream=True)
-            try:
-                response.raise_for_status()
-                content, usage = await self._read_stream(response, on_token)
-            finally:
-                # 중단 뒤 받을 필요가 없는 연결을 정리한다. 끊어도 해당 요청의 비용은 청구될 수 있다.
-                await response.aclose()
+            with track_call(stage, self.model) as call:
+                def relay(piece):
+                    call.token_received()
+                    on_token(piece)
+                response = await self._post(system, user, effort=effort, stream=True)
+                try:
+                    response.raise_for_status()
+                    content, usage = await self._read_stream(response, relay, call)
+                finally:
+                    # 중단 뒤 받을 필요가 없는 연결을 정리한다. 끊어도 해당 요청의 비용은 청구될 수 있다.
+                    await response.aclose()
         usage["prompt"] = rendered_prompt(system, user)
         return content, usage
 
-    async def _read_stream(self, response: httpx.Response, on_token) -> tuple[str, dict]:
+    async def _read_stream(self, response: httpx.Response, on_token, call) -> tuple[str, dict]:
         pieces, model, raw_usage, stop_reason, done = [], None, {}, None, False
         async for data in sse_data(response):
             event = json.loads(data)
@@ -133,7 +140,7 @@ class ClaudeLLM:
                 on_token(pieces[-1])
             elif kind == "message_start":
                 model = event["message"].get("model")
-                raw_usage = dict(event["message"].get("usage") or {})
+                raw_usage = call.usage = dict(event["message"].get("usage") or {})
             elif kind == "message_delta":
                 # 이 사용량은 증가분이 아니라 누적값이므로 더하지 않고 덮어쓴다.
                 raw_usage.update(event.get("usage") or {})
@@ -146,6 +153,7 @@ class ClaudeLLM:
         if not done:
             # 중간에 끊긴 답변을 완성본으로 검증·저장하지 않는다.
             raise httpx.RemoteProtocolError("모델 응답이 완료되기 전에 끊겼습니다")
+        call.completed(raw_usage)
         return self._finish("".join(pieces), model, raw_usage, stop_reason)
 
     @traceable(run_type="llm", name="claude.review")
@@ -153,7 +161,8 @@ class ClaudeLLM:
         """검증기의 제한 시간 안에 끝나도록 사고량을 낮게 둔다."""
         from .validation import REVIEW_INSTRUCTIONS, REVIEW_SCHEMA, review_input
         return await self._chat(REVIEW_INSTRUCTIONS,
-                                review_input(query, draft, collected, targets), schema=REVIEW_SCHEMA)
+                                review_input(query, draft, collected, targets), schema=REVIEW_SCHEMA,
+                                stage="검증")
 
 
 class ClaudeFastLLM(ClaudeLLM):
@@ -161,18 +170,18 @@ class ClaudeFastLLM(ClaudeLLM):
 
     @traceable(run_type="llm", name="claude_fast.route")
     async def route(self, query: str) -> tuple[dict, dict]:
-        content, usage = await self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA)
+        content, usage = await self._chat(ROUTE_SYSTEM, query, schema=ROUTE_SCHEMA, stage="분류")
         return parse_route(content, query), usage
 
     @traceable(run_type="llm", name="claude_fast.analyze")
     async def analyze(self, collected: list[dict]) -> tuple[str, dict]:
         """현재 관측의 비교 가설을 반환하며 RAG 실행을 막지 않는다."""
-        return await self._chat(ANALYSIS_INSTRUCTIONS, analysis_facts(collected))
+        return await self._chat(ANALYSIS_INSTRUCTIONS, analysis_facts(collected), stage="분석")
 
     @traceable(run_type="llm", name="claude_fast.chat")
     async def chat(self, query: str, history: list[dict], on_token=None) -> tuple[str, dict]:
         system, user = build_chat_prompt(query, history)
-        return await self._chat_stream(system, user, on_token=on_token)
+        return await self._chat_stream(system, user, on_token=on_token, stage="대화")
 
 
 class ClaudeQualityLLM(ClaudeLLM):
@@ -182,4 +191,4 @@ class ClaudeQualityLLM(ClaudeLLM):
     async def write(self, query: str, collected: list[dict], attempt: int,
                     feedback: str | None, on_token=None) -> tuple[str, dict]:
         system, user = build_writer_prompt(query, collected, feedback)
-        return await self._chat_stream(system, user, on_token=on_token, effort="medium")
+        return await self._chat_stream(system, user, on_token=on_token, effort="medium", stage="작성")

@@ -102,6 +102,16 @@ curl -s -X POST localhost:8100/chat -H 'Content-Type: application/json' \
   -d '{"message":"payments-service CPU 급증 원인 진단해줘","thread_id":"t-1"}'
 ```
 
+### 비용과 시간 확인
+
+`claude` 백엔드로 받은 답변에는 걸린 시간, 비용, 모델 호출 수가 표시됩니다. 요청별 기록은 `session.db`에 쌓이며, 아래 명령으로 단계별 비용과 반려 사유를 봅니다. 모델은 호출하지 않습니다.
+
+```bash
+python -m evaluation.run_report
+```
+
+비용은 토큰 수에 `agent/run_metrics.py`의 단가를 곱한 값입니다. 실제 청구액은 Claude Console에서 확인합니다.
+
 ## 설정
 
 `.env` 또는 실행 환경 변수로 지정합니다. 비워 두면 기본값을 사용합니다.

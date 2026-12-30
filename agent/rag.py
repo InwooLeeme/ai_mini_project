@@ -311,7 +311,7 @@ class ClaudeModels:
         from .claude_llm import ClaudeLLM
         content, usage = await ClaudeLLM(self.selection_model, 0)._chat(
             SELECTOR_SYSTEM, selection_payload(query, observations, documents),
-            schema=selection_schema(documents))
+            schema=selection_schema(documents), stage="런북 선택")
         return parse_selection(content, {"selector_model": self.selection_model,
                                          "selector_total_tokens": usage["tokens"]})
 
