@@ -24,7 +24,7 @@ import os
 import httpx
 from langsmith import get_current_run_tree, traceable
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
-from .llm_http import post_with_retry, shared_client, sse_data
+from .llm_http import MissingAPIKeyError, post_with_retry, shared_client, sse_data
 from .llm_roles import ROUTE_SYSTEM, build_chat_prompt, parse_route, rendered_prompt, token_usage
 from .writer import build_writer_prompt
 
@@ -84,7 +84,7 @@ class OpenAILLM:
     def _request(self, system: str, user: str, json_mode: bool = False) -> tuple[dict, dict]:
         """모든 호출이 동일한 모델·인증·입력 설정을 사용하도록 구성한다."""
         if not self.api_key:
-            raise RuntimeError(
+            raise MissingAPIKeyError(
                 "OPENAI_API_KEY가 설정되지 않았습니다 — .env 또는 환경변수로 지정하세요."
             )
         payload = {

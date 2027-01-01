@@ -12,6 +12,10 @@ MAX_DELAY_SECONDS = 10.0
 _clients: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
 
 
+class MissingAPIKeyError(RuntimeError):
+    """API 키가 비어 있어 요청을 보낼 수 없다. 서버는 켤 때 키를 읽으므로 .env를 고친 뒤 다시 켜야 한다."""
+
+
 def shared_client() -> httpx.AsyncClient:
     """원격 모델 호출이 TLS 연결을 재사용하도록 서버 수명 동안 같은 클라이언트를 돌려준다.
 

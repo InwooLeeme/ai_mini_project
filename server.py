@@ -21,6 +21,7 @@ from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 from pydantic import BaseModel
 
+from agent.llm_http import MissingAPIKeyError
 from agent.mcp_errors import MCPCallError
 from agent.monitoring import monitoring_backend
 from agent.request_guard import reject_cross_site
@@ -108,7 +109,9 @@ async def _handle_chat(app: FastAPI, message: str, thread_id: str) -> tuple[dict
 def _record_failure(app: FastAPI, message: str, thread_id: str, error: Exception) -> tuple[int, str]:
     """실패한 질문도 이력에 남기고, 내부 오류 내용 대신 사용자용 상태 코드·안내를 돌려준다."""
     logger.error("채팅 요청 처리 실패", exc_info=error)
-    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (401, 403):
+    if isinstance(error, MissingAPIKeyError):
+        status, reply = 503, "모델 API 키가 설정되지 않아 답변을 만들지 못했습니다. .env에 API 키를 넣고 서버를 다시 켜 주세요."
+    elif isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (401, 403):
         status, reply = 503, "모델 API 키가 거절되어 답변을 만들지 못했습니다. .env의 API 키를 확인하고 서버를 다시 켜 주세요."
     elif isinstance(error, (httpx.HTTPError, TimeoutError, MCPCallError)):
         status, reply = 503, "모델 또는 모니터링 서비스에 연결하지 못해 답변을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."

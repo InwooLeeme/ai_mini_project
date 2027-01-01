@@ -21,7 +21,7 @@ import httpx
 from langsmith import get_current_run_tree, traceable
 
 from .analysis_policy import ANALYSIS_INSTRUCTIONS, analysis_facts
-from .llm_http import post_with_retry, shared_client, sse_data
+from .llm_http import MissingAPIKeyError, post_with_retry, shared_client, sse_data
 from .llm_roles import (ROUTE_SCHEMA, ROUTE_SYSTEM, build_chat_prompt, parse_route,
                         rendered_prompt, token_usage)
 from .run_metrics import track_call
@@ -78,7 +78,7 @@ class ClaudeLLM:
     async def _post(self, system: str, user: str, *, effort: str, schema: dict | None = None,
                     stream: bool = False) -> httpx.Response:
         if not self.api_key:
-            raise RuntimeError(
+            raise MissingAPIKeyError(
                 "ANTHROPIC_API_KEY가 설정되지 않았습니다 — .env 또는 환경변수로 지정하세요.")
         output = {"effort": effort}
         if schema is not None:
