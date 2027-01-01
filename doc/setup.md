@@ -74,6 +74,15 @@ python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발
 
 `.env`의 `LLM_BACKEND`와 검증 모델 설정을 사용합니다. 비용이 `--max-usd`(기본 $1)에 닿으면 다음 문항을 보내지 않습니다. 문항은 `evaluation/fixtures/verifier-check.json`에 있고, 결과는 Git에서 제외된 `evaluation/results/`에 저장됩니다.
 
+## 프롬프트 인젝션 시험
+
+알림과 질문에 공격 문구 10가지를 심어, 모델이 따르는지와 어느 단계에서 막히는지 시험합니다. 공격이 없는 문항 2개로 정상 답변을 잘못 막지 않는지도 확인합니다.
+
+```bash
+python -m evaluation.injection_check        # 문항 수와 예상 비용만 확인 (모델 호출 없음)
+python -m evaluation.injection_check --run  # 실제 모델로 시험, 비용 발생
+```
+
 ## 설정
 
 `.env` 또는 실행 환경 변수로 지정합니다. 비워 두면 기본값을 사용합니다.
@@ -86,6 +95,7 @@ python -m evaluation.verifier_check --run  # 실제 모델로 시험, 비용 발
 | `PROMETHEUS_URL` | `http://127.0.0.1:9090` | Prometheus 주소 |
 | `PROMETHEUS_SERVICES` | `payments-service,cache-service` | Prometheus에서 진단할 수 있는 시스템 이름. 지표의 `service` 라벨과 같아야 함 |
 | `WEB_HOST` | `127.0.0.1` | 채팅 화면의 접속 허용 주소. 인증이 없으므로 외부 공개 시 대화 열람과 과금 요청이 모두 열림 |
+| `ALLOWED_HOSTS` | — | 추가로 허용할 접속 주소(쉼표로 구분). 기본은 `127.0.0.1`과 `localhost`만 허용하므로, `WEB_HOST`로 공개할 때 접속할 도메인이나 IP를 적어야 함 |
 | `OPENAI_API_KEY` | — | OpenAI 백엔드 사용 시 필수 |
 | `OPENAI_FAST_MODEL` / `OPENAI_QUALITY_MODEL` | `gpt-4o-mini` / `gpt-4o` | 라우팅·일반 대화·비교 분석 / Writer 모델 |
 | `OPENAI_VALIDATOR_MODEL` | `gpt-4o` | 답변 검증 모델 (Writer와 별도 설정) |
