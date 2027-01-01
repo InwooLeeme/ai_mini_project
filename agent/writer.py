@@ -1,4 +1,5 @@
 """Writer의 공통 프롬프트를 구성한다. 전송·스트리밍은 공급자 어댑터가 담당한다."""
+from .untrusted import UNTRUSTED_NOTICE, fence
 
 
 def display_time(value: str | None) -> str:
@@ -103,7 +104,8 @@ def build_writer_prompt(query: str, collected: list[dict], feedback: str | None)
                "재작성 시에도 수정할 주장과 관련된 원문 알림의 시스템·지표·기간·위험 신호를 보존하라. "
                "피드백이 근거가 없다고 하더라도 원문에 해당 알림이 있으면, 삭제하거나 단순히 확인이 필요하다고 바꾸지 말고 알림 출처를 밝혀 서술하라. "
                "알림 보고와 직접 시계열을 검증한 사실은 구분하고, 다른 시스템·지표로 추세를 옮기거나 알림만으로 조치 조건 충족을 단정하지 마라.")
-    user = f"## 사용자 요청\n{query}\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n" + "\n".join(facts)
+    system += UNTRUSTED_NOTICE
+    user = f"## 사용자 요청\n{query}\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n" + fence("\n".join(facts))
     if feedback:
         user += f"\n\n## 이전 초안에 대한 검증 반려 사유 (반드시 반영)\n{feedback}"
     return system, user

@@ -325,6 +325,7 @@
         ref="inputEl"
         v-model="input"
         rows="1"
+        maxlength="4000"
         aria-label="장애 증상 입력"
         placeholder="장애 증상을 적어 주세요"
         @keydown.enter="onEnter"
@@ -356,7 +357,13 @@ const { createApp, ref, reactive, nextTick, watch } = Vue;
 // 답변은 "<auth-service>의 ..."처럼 꺾쇠로 이름을 감싸는 경우가 있어, 원문 HTML로 해석하면
 // 모르는 태그로 취급돼 통째로 사라진다. 원문 HTML은 해석하지 않고 글자 그대로 보여준다.
 const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-marked.use({ breaks: true, renderer: { html: html => escapeHtml(html) } });
+// 이미지는 누르지 않아도 외부로 요청이 나가므로 그리지 않는다. 링크는 표시된 이름과 실제 주소가 다를 수 있어
+// 누를 수 없는 글자로 주소를 함께 보여준다.
+marked.use({ breaks: true, renderer: {
+  html: html => escapeHtml(html),
+  image: (href, title, text) => `[이미지 생략: ${escapeHtml(text || '')}]`,
+  link: (href, title, text) => text === href ? text : `${text} (${escapeHtml(href || '')})`,
+} });
 
 // 마크다운 표준은 "**55%**이며"처럼 기호로 끝난 강조 뒤에 조사가 붙으면 굵게 처리하지 않고
 // 별표를 그대로 보여준다. 한글이 바로 이어지는 강조만 따로 인식한다.
@@ -372,7 +379,7 @@ marked.use({ extensions: [{
 // LLM 답변은 신뢰할 수 없는 입력이므로 마크다운 변환 결과를 반드시 정화한 뒤 v-html에 넣는다.
 // 코드 블록마다 복사 버튼을 단다. 정화가 끝난 뒤 고정 문자열만 덧붙이므로 답변 내용이 끼어들 수 없다.
 function renderMarkdown(text) {
-  return DOMPurify.sanitize(marked.parse(text || ''))
+  return DOMPurify.sanitize(marked.parse(text || ''), { FORBID_TAGS: ['img', 'picture', 'video', 'audio', 'svg', 'style', 'form', 'a'] })
     .replace(/<pre>/g, '<div class="code-block"><button type="button" class="copy code-copy">복사</button><pre>')
     .replace(/<\/pre>/g, '</pre></div>');
 }

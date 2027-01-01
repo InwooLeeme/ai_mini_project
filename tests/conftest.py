@@ -9,4 +9,5 @@ os.environ.update({
     "OPENAI_API_KEY": "offline-test-key",
     "LANGSMITH_API_KEY": "offline-test-key",
     "LANGCHAIN_API_KEY": "offline-test-key",
+    "ALLOWED_HOSTS": "testserver",
 })

@@ -15,16 +15,16 @@ from dotenv import load_dotenv
 load_dotenv()   # LANGCHAIN_TRACING_V2 / API_KEY / PROJECT — import보다 먼저
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent.llm_http import MissingAPIKeyError
 from agent.mcp_errors import MCPCallError
 from agent.monitoring import monitoring_backend
-from agent.request_guard import reject_cross_site
+from agent.request_guard import MAX_MESSAGE_CHARS, MAX_THREAD_ID_CHARS, allow_known_hosts, reject_cross_site
 from agent.run_metrics import RunMetrics, start_run, prompt_version
 from agent.runtime import AgentRuntime, create_runtime
 from agent.targets import KNOWN_SYSTEMS, confirmation_suggestions
@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 
 
 class ChatRequest(BaseModel):
-    message: str
-    thread_id: str = "default"
+    message: str = Field(max_length=MAX_MESSAGE_CHARS)
+    thread_id: str = Field("default", max_length=MAX_THREAD_ID_CHARS)
 
 
 def create_app(
@@ -53,6 +53,7 @@ def create_app(
             yield
 
     application = FastAPI(lifespan=lifespan)
+    allow_known_hosts(application)
     application.state.creation_count = 0
     application.include_router(router)
     return application
@@ -194,7 +195,8 @@ async def _run_detached(source):
 
 
 @router.get("/chat/stream", dependencies=[Depends(reject_cross_site)])
-async def chat_stream(request: Request, message: str, thread_id: str = "default"):
+async def chat_stream(request: Request, message: str = Query(max_length=MAX_MESSAGE_CHARS),
+                      thread_id: str = Query("default", max_length=MAX_THREAD_ID_CHARS)):
     """그래프의 노드별 진행 상황을 SSE로 스트리밍.
 
     이벤트마다 'data: {json}\\n\\n' 형태로 내려보내고 마지막에 data: [DONE] 센티널을

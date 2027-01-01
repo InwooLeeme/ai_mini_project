@@ -15,7 +15,7 @@ from agent.writer import build_writer_prompt, display_time
 EXPECTED_SYSTEM = build_writer_prompt("", [], None)[0]
 
 CASES = [
-    pytest.param([], None, "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n", id="empty"),
+    pytest.param([], None, "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n<자료>\n\n</자료>", id="empty"),
     pytest.param([
         {"source": "monitoring", "data": {"system_name": "web-01", "status": "degraded",
          "cpu_percent": 91.0, "memory_percent": 89, "alerts": ["CPU high"],
@@ -23,11 +23,11 @@ CASES = [
         {"source": "runbook", "uri": "runbook://cpu", "data": " \n# CPU\n1. 확인\n "},
         {"source": "analysis", "data": "  공통 원인은 가설입니다.  "},
     ], "[temporal] 지속 여부를 확인하세요.",
-        "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n"
+        "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n<자료>\n"
         "- 모니터링 web-01: 상태=degraded, CPU 91.0%, 메모리 89%, "
         "조회 시각=2026-10-21 09:00:00, 알림 1건 ['CPU high']\n"
         "- runbook 참고 절차 (실행 결과 아님), 출처: runbook://cpu\n# CPU\n1. 확인\n"
-        "- 패턴 분석: 공통 원인은 가설입니다.\n\n"
+        "- 패턴 분석: 공통 원인은 가설입니다.\n</자료>\n\n"
         "## 이전 초안에 대한 검증 반려 사유 (반드시 반영)\n[temporal] 지속 여부를 확인하세요.",
         id="evidence-and-feedback"),
     pytest.param([
@@ -35,9 +35,9 @@ CASES = [
         {"source": "ignored", "data": "포함하지 않을 근거"},
         {"source": "monitoring", "data": {"system_name": "cache-service", "status": "healthy",
          "cpu_percent": 20, "memory_percent": 30, "alerts": []}},
-    ], "", "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n"
+    ], "", "## 사용자 요청\n상태 확인\n\n## 관측 결과와 참고 자료 (런북·분석은 실행 기록이 아님)\n<자료>\n"
         "- runbook 참고 절차 (실행 결과 아님), 출처: (기존 문서)\n# 기존 문서\n"
-        "- 모니터링 cache-service: 상태=healthy, CPU 20%, 메모리 30%, 조회 시각=미확인, 알림 0건 []",
+        "- 모니터링 cache-service: 상태=healthy, CPU 20%, 메모리 30%, 조회 시각=미확인, 알림 0건 []\n</자료>",
         id="fallbacks-and-order"),
 ]
 
