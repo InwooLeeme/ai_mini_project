@@ -163,6 +163,7 @@ def test_partial_results_are_saved_after_a_failure(world, monkeypatch, tmp_path,
     world["found"] = ANSWERS["memory-leak"]
     monkeypatch.setattr(subject, "ask_agent", ask)
     monkeypatch.setattr(subject, "check_ready", lambda: None)
+    monkeypatch.setattr(subject, "check_models", lambda: None)
     monkeypatch.setattr(subject, "ROOT", tmp_path)
     monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **kw: None)
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
@@ -191,3 +192,28 @@ def test_grader_sees_only_the_answer(monkeypatch):
         assert found == ANSWERS["slow-cache"] and usd > 0
     assert sent[0]["messages"] == [{"role": "user", "content": "답변 본문"}]
     assert "slow-cache" not in json.dumps(sent[0], ensure_ascii=False)
+
+
+def test_bad_key_is_reported_before_any_fault_starts(world, monkeypatch):
+    monkeypatch.setattr(subject, "check_ready", lambda: None)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+
+    def refuse(text):
+        raise ConnectionError("server.py가 답하지 못했습니다: API 키를 확인하세요")
+    monkeypatch.setattr(subject, "ask_agent", refuse)
+    with pytest.raises(SystemExit, match="API 키"):
+        subject.main(["--run"])
+    assert world["log"] == []
+
+
+@pytest.mark.parametrize("body,shown", [(b'{"detail": "API \xed\x82\xa4"}', "API 키"), (b"oops", "503")])
+def test_reason_given_by_the_server_is_shown(monkeypatch, body, shown):
+    import io
+
+    def refuse(*args, **kwargs):
+        raise subject.urllib.error.HTTPError("http://x", 503, "Service Unavailable", {}, io.BytesIO(body))
+    monkeypatch.setattr(fault.urllib.request, "urlopen", refuse)
+    with pytest.raises(ConnectionError, match=shown):
+        subject.ask_agent("q")

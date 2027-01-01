@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import web_demo_server
 from agent import llm_http, runtime
+from agent.llm_http import MissingAPIKeyError
 from agent.ollama_llm import OllamaFastLLM
 from agent.openai_llm import OpenAIFastLLM, OpenAIQualityLLM
 from test_app_runtime import StubMCP, decode_sse, make_test_app
@@ -91,7 +92,8 @@ def test_model_calls_do_not_block_the_event_loop(monkeypatch, model, method, arg
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("error,status", [(httpx.ConnectError("secret-host"), 503), (KeyError("secret"), 500)])
+@pytest.mark.parametrize("error,status", [
+    (httpx.ConnectError("secret-host"), 503), (KeyError("secret"), 500), (MissingAPIKeyError("secret"), 503)])
 def test_failed_request_is_explained_and_kept_in_history(error, status):
     app, store, _ = make_test_app()
 

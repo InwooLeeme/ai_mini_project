@@ -155,8 +155,16 @@ def clear_history() -> None:
 def ask_agent(text: str) -> dict:
     body = json.dumps({"message": text, "thread_id": f"eval-{time.time_ns()}"}).encode()
     call = fault.urllib.request.Request(f"{SERVER}/chat", data=body, headers={"Content-Type": "application/json"})
-    with fault.urllib.request.urlopen(call, timeout=180) as response:
-        return json.load(response)
+    try:
+        with fault.urllib.request.urlopen(call, timeout=180) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        # 상태 코드만으로는 무엇을 고쳐야 하는지 알 수 없어 서버가 보낸 안내를 그대로 보여준다.
+        try:
+            reason = json.load(error)["detail"]
+        except (ValueError, KeyError, TypeError):
+            reason = str(error)
+        raise ConnectionError(f"server.py가 답하지 못했습니다: {reason}") from error
 
 
 def extract(answer: str) -> tuple[dict, float]:
@@ -174,6 +182,19 @@ def extract(answer: str) -> tuple[dict, float]:
             await close_shared_client()
     content, _ = asyncio.run(call())
     return json.loads(content), metrics.record()["usd"] or 0.0
+
+
+def check_models() -> None:
+    """장애를 켜고 몇 분을 기다리기 전에, 진단과 채점에 쓰는 API 키가 되는지 짧은 호출로 확인한다."""
+    try:
+        ask_agent("안녕하세요")
+    except (OSError, TimeoutError) as error:
+        raise SystemExit(str(error)) from error
+    try:
+        extract("이상이 없습니다.")
+    except Exception as error:
+        raise SystemExit(f"채점용 모델을 호출하지 못했습니다({type(error).__name__}: {error}). "
+                         ".env의 API 키를 확인하세요.") from error
 
 
 def wait(seconds: float, message: str) -> None:
@@ -281,6 +302,7 @@ def main(argv=None) -> int:
     load_dotenv(ROOT / ".env")
     os.environ.update(LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false")
     check_ready()
+    check_models()
     records: list[dict] = []
     try:
         stopped = run(args.repeats, args.max_usd, records, scenarios)
